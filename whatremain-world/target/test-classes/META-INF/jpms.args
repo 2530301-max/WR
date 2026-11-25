@@ -1,0 +1,4 @@
+--patch-module
+com.whatremain.world=_
+--add-reads
+com.whatremain.world=ALL-UNNAMED

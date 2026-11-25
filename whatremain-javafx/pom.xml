@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.whatremain</groupId>
+        <artifactId>whatremain-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>whatremain-javafx</artifactId>
+    <name>WhatRemain :: JavaFX Isometric Client</name>
+    <description>JavaFX integration layer, 2D dimetric/isometric Canvas renderer, input translator, and HUD/dialogue overlay.</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.whatremain</groupId>
+            <artifactId>whatremain-runtime</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.whatremain</groupId>
+            <artifactId>whatremain-kernel</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-controls</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-graphics</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-base</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.openjfx</groupId>
+                <artifactId>javafx-maven-plugin</artifactId>
+                <configuration>
+                    <skip>false</skip>
+                    <mainClass>com.whatremain.javafx/com.whatremain.javafx.WhatRemainFxApplication</mainClass>
+                    <options>
+                        <option>-Djavafx.cachedir=${project.build.directory}/openjfx-cache</option>
+                    </options>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

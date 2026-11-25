@@ -1,0 +1,7 @@
+com\whatremain\kernel\KernelEcsAndMessagingTest$SampleCommand.class
+com\whatremain\kernel\KernelEcsAndMessagingTest$TagComp.class
+com\whatremain\kernel\KernelEcsAndMessagingTest.class
+com\whatremain\kernel\KernelEcsAndMessagingTest$SampleEvent.class
+com\whatremain\kernel\KernelEcsAndMessagingTest$VelocityComp.class
+com\whatremain\kernel\KernelEcsAndMessagingTest$DummyDef.class
+com\whatremain\kernel\KernelEcsAndMessagingTest$PositionComp.class

@@ -1,0 +1,5 @@
+com\whatremain\javafx\iso\IsometricProjectionTest.class
+com\whatremain\javafx\iso\FixedStepClockTest.class
+com\whatremain\javafx\iso\JavaFxRuntimeContractIntegrationTest.class
+com\whatremain\javafx\input\InputTranslatorTest.class
+com\whatremain\javafx\iso\RenderQueueSorterTest.class

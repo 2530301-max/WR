@@ -1,0 +1,4 @@
+--patch-module
+com.whatremain.inventory=_
+--add-reads
+com.whatremain.inventory=ALL-UNNAMED

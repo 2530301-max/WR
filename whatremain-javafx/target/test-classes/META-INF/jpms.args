@@ -1,0 +1,4 @@
+--patch-module
+com.whatremain.javafx=_
+--add-reads
+com.whatremain.javafx=ALL-UNNAMED

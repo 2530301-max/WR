@@ -1,0 +1,4 @@
+--patch-module
+com.whatremain.dialogue=_
+--add-reads
+com.whatremain.dialogue=ALL-UNNAMED

@@ -1,0 +1,15 @@
+com\whatremain\world\component\TransformComponent.class
+com\whatremain\world\component\LogicalRole.class
+com\whatremain\world\pathfinding\AStarPathfinder.class
+com\whatremain\world\coord\WorldPos.class
+com\whatremain\world\map\LogicalTile.class
+com\whatremain\world\coord\CompassDirection.class
+com\whatremain\world\pathfinding\Pathfinder.class
+com\whatremain\world\component\NavigationComponent.class
+module-info.class
+com\whatremain\world\coord\GridCoord.class
+com\whatremain\world\event\EntityMovedEvent.class
+com\whatremain\world\map\IsometricMap.class
+com\whatremain\world\component\IdentityComponent.class
+com\whatremain\world\map\TerrainDefinition.class
+com\whatremain\world\pathfinding\AStarPathfinder$NodeRecord.class

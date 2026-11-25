@@ -1,0 +1,14 @@
+com\whatremain\combat\damage\CombatResolver.class
+com\whatremain\combat\event\AttackExecutedEvent.class
+com\whatremain\combat\component\AiBehaviorComponent.class
+com\whatremain\combat\event\EntityDiedEvent.class
+com\whatremain\combat\damage\DamageType.class
+com\whatremain\combat\component\CombatStatsComponent.class
+com\whatremain\combat\component\CombatActionComponent.class
+com\whatremain\combat\damage\ResistanceProfile.class
+com\whatremain\combat\component\CombatPosture.class
+com\whatremain\combat\damage\DamagePacket.class
+com\whatremain\combat\component\HealthComponent.class
+com\whatremain\combat\component\AiState.class
+module-info.class
+com\whatremain\combat\damage\DamageResolution.class

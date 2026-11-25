@@ -1,0 +1,4 @@
+--patch-module
+com.whatremain.combat=_
+--add-reads
+com.whatremain.combat=ALL-UNNAMED

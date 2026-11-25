@@ -1,0 +1,4 @@
+--patch-module
+com.whatremain.runtime=_
+--add-reads
+com.whatremain.runtime=ALL-UNNAMED

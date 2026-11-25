@@ -1,0 +1,13 @@
+com\whatremain\kernel\ecs\EntityWorld.class
+com\whatremain\kernel\asset\AssetId.class
+com\whatremain\kernel\ecs\EntityId.class
+com\whatremain\kernel\event\EventBus.class
+com\whatremain\kernel\command\CommandQueue.class
+com\whatremain\kernel\ecs\Component.class
+com\whatremain\kernel\ecs\SystemContext.class
+com\whatremain\kernel\event\GameEvent.class
+com\whatremain\kernel\asset\Definition.class
+com\whatremain\kernel\command\GameCommand.class
+com\whatremain\kernel\asset\DefinitionRegistry.class
+com\whatremain\kernel\ecs\GameSystem.class
+module-info.class

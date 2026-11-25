@@ -1,0 +1,4 @@
+--patch-module
+com.whatremain.kernel=_
+--add-reads
+com.whatremain.kernel=ALL-UNNAMED

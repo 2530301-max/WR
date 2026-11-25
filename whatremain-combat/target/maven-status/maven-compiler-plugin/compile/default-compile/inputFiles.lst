@@ -1,0 +1,14 @@
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\component\AiBehaviorComponent.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\component\AiState.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\component\CombatActionComponent.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\component\CombatPosture.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\component\CombatStatsComponent.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\component\HealthComponent.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\damage\CombatResolver.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\damage\DamagePacket.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\damage\DamageResolution.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\damage\DamageType.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\damage\ResistanceProfile.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\event\AttackExecutedEvent.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\com\whatremain\combat\event\EntityDiedEvent.java
+C:\Opens\what-remain\whatremain-combat\src\main\java\module-info.java
