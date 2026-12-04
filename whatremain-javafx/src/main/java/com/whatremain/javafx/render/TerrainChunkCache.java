@@ -39,6 +39,10 @@ public final class TerrainChunkCache {
     }
 
     private final Map<Long, CachedChunk> chunks = new HashMap<>();
+    private List<TileView> indexedTileListRef;
+    private int indexedWidth;
+    private int indexedHeight;
+    private TileView[] cachedGrid;
 
     public List<CachedChunk> resolveVisibleChunks(
             List<TileView> allTiles,
@@ -54,13 +58,22 @@ public final class TerrainChunkCache {
             return List.of();
         }
 
-        // Index tiles by (col, row) for O(1) chunk assembly
-        TileView[] grid = new TileView[mapWidth * mapHeight];
-        for (TileView tile : allTiles) {
-            if (tile.col() >= 0 && tile.col() < mapWidth && tile.row() >= 0 && tile.row() < mapHeight) {
-                grid[tile.row() * mapWidth + tile.col()] = tile;
+        // Index tiles once per immutable level tile list (O(1) reuse on every subsequent 60 FPS frame)
+        if (allTiles != indexedTileListRef || mapWidth != indexedWidth || mapHeight != indexedHeight || cachedGrid == null) {
+            if (mapWidth != indexedWidth || mapHeight != indexedHeight || cachedGrid == null) {
+                chunks.clear();
+                cachedGrid = new TileView[mapWidth * mapHeight];
             }
+            for (TileView tile : allTiles) {
+                if (tile.col() >= 0 && tile.col() < mapWidth && tile.row() >= 0 && tile.row() < mapHeight) {
+                    cachedGrid[tile.row() * mapWidth + tile.col()] = tile;
+                }
+            }
+            indexedTileListRef = allTiles;
+            indexedWidth = mapWidth;
+            indexedHeight = mapHeight;
         }
+        TileView[] grid = cachedGrid;
 
         int minChunkCol = visibleBounds.minCol() / CHUNK_SIZE;
         int maxChunkCol = visibleBounds.maxCol() / CHUNK_SIZE;
@@ -90,6 +103,8 @@ public final class TerrainChunkCache {
 
     public void clear() {
         chunks.clear();
+        indexedTileListRef = null;
+        cachedGrid = null;
     }
 
     private CachedChunk getOrBakeChunk(
@@ -107,6 +122,9 @@ public final class TerrainChunkCache {
             return null;
         }
 
+        long key = (((long) chunkCol) << 32) ^ (chunkRow & 0xFFFFFFFFL);
+        CachedChunk fastHit = chunks.get(key);
+
         List<TileView> chunkTiles = new ArrayList<>((cEnd - cStart + 1) * (rEnd - rStart + 1));
         int signature = 17;
         for (int r = rStart; r <= rEnd; r++) {
@@ -123,14 +141,12 @@ public final class TerrainChunkCache {
             }
         }
 
-        if (chunkTiles.isEmpty()) {
-            return null;
+        if (fastHit != null && fastHit.stateSignature() == signature) {
+            return fastHit;
         }
 
-        long key = (((long) chunkCol) << 32) ^ (chunkRow & 0xFFFFFFFFL);
-        CachedChunk existing = chunks.get(key);
-        if (existing != null && existing.stateSignature() == signature) {
-            return existing;
+        if (chunkTiles.isEmpty()) {
+            return null;
         }
 
         // Painter's Algorithm inside chunk: (col + row) ascending, then elevation ascending, then col ascending

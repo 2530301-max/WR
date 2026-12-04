@@ -15,6 +15,9 @@ import com.whatremain.inventory.item.ItemStack;
 import com.whatremain.inventory.survival.SurvivalStatsComponent;
 import com.whatremain.kernel.ecs.EntityId;
 import com.whatremain.kernel.ecs.EntityWorld;
+import com.whatremain.runtime.CharacterClassCatalog;
+import com.whatremain.runtime.CharacterClassCatalog.ClassSpecification;
+import com.whatremain.runtime.CharacterClassId;
 import com.whatremain.world.component.IdentityComponent;
 import com.whatremain.world.component.LogicalRole;
 import com.whatremain.world.component.NavigationComponent;
@@ -43,6 +46,14 @@ public final class DemoScenarioFactory {
     }
 
     public static DemoWorldSetup buildDemo(CoreContentCatalog catalog) {
+        return buildScenario(catalog, null);
+    }
+
+    public static DemoWorldSetup buildForClass(CoreContentCatalog catalog, CharacterClassId classId) {
+        return buildScenario(catalog, java.util.Objects.requireNonNull(classId, "classId"));
+    }
+
+    private static DemoWorldSetup buildScenario(CoreContentCatalog catalog, CharacterClassId classId) {
         TerrainDefinition scorched = catalog.terrains().getOrThrow("scorched_earth");
         TerrainDefinition asphalt = catalog.terrains().getOrThrow("cracked_asphalt");
         TerrainDefinition flagstone = catalog.terrains().getOrThrow("ancient_flagstone");
@@ -107,39 +118,79 @@ public final class DemoScenarioFactory {
 
         EntityWorld world = new EntityWorld();
 
-        // 1. Player Survivor
+        // 1. Player Survivor (either classic demo survivor or selected ARPG class)
         EntityId playerId = world.createEntity();
         GridCoord playerStart = new GridCoord(2, 3);
-        world.addComponent(playerId, new IdentityComponent("survivor_wanderer", "Errante del Yermo", LogicalRole.PLAYER));
-        world.addComponent(playerId, new TransformComponent(
-                playerStart.toCenterWorldPos(map.tileAt(playerStart).elevation()),
-                CompassDirection.SE,
-                true
-        ));
-        world.addComponent(playerId, new NavigationComponent(4.2));
-        world.addComponent(playerId, new HealthComponent(100, 100, 0));
-        world.addComponent(playerId, new CombatStatsComponent(
-                20,
-                DamageType.PHYSICAL,
-                1.75,
-                0.65,
-                0.20,
-                1.50,
-                2,
-                new ResistanceProfile(3, Map.of(
-                        DamageType.PHYSICAL, 0.10,
-                        DamageType.ARCANE_BLIGHT, 0.15,
-                        DamageType.RADIATION, 0.15
-                ))
-        ));
-        world.addComponent(playerId, new CombatActionComponent());
-        InventoryComponent playerInv = new InventoryComponent(8, 35.0);
-        playerInv.addItem(catalog.items().getOrThrow("stimpak_salve"), 2);
-        playerInv.addItem(catalog.items().getOrThrow("ration_pack"), 2);
-        world.addComponent(playerId, playerInv);
-        world.addComponent(playerId, new EquipmentComponent());
-        world.addComponent(playerId, new SurvivalStatsComponent(100, 100, 1));
-        world.addComponent(playerId, new ActiveDialogueComponent());
+        if (classId == null) {
+            world.addComponent(playerId, new IdentityComponent("survivor_wanderer", "Errante del Yermo", LogicalRole.PLAYER));
+            world.addComponent(playerId, new TransformComponent(
+                    playerStart.toCenterWorldPos(map.tileAt(playerStart).elevation()),
+                    CompassDirection.SE,
+                    true
+            ));
+            world.addComponent(playerId, new NavigationComponent(4.2));
+            world.addComponent(playerId, new HealthComponent(100, 100, 0));
+            world.addComponent(playerId, new CombatStatsComponent(
+                    20,
+                    DamageType.PHYSICAL,
+                    1.75,
+                    0.65,
+                    0.20,
+                    1.50,
+                    2,
+                    new ResistanceProfile(3, Map.of(
+                            DamageType.PHYSICAL, 0.10,
+                            DamageType.ARCANE_BLIGHT, 0.15,
+                            DamageType.RADIATION, 0.15
+                    ))
+            ));
+            world.addComponent(playerId, new CombatActionComponent());
+            InventoryComponent playerInv = new InventoryComponent(8, 35.0);
+            playerInv.addItem(catalog.items().getOrThrow("stimpak_salve"), 2);
+            playerInv.addItem(catalog.items().getOrThrow("ration_pack"), 2);
+            world.addComponent(playerId, playerInv);
+            world.addComponent(playerId, new EquipmentComponent());
+            world.addComponent(playerId, new SurvivalStatsComponent(100, 100, 1));
+            world.addComponent(playerId, new ActiveDialogueComponent());
+        } else {
+            ClassSpecification spec = CharacterClassCatalog.specificationFor(classId);
+            world.addComponent(playerId, new IdentityComponent(
+                    spec.view().archetypeId(),
+                    spec.view().displayName(),
+                    LogicalRole.PLAYER
+            ));
+            world.addComponent(playerId, new TransformComponent(
+                    playerStart.toCenterWorldPos(map.tileAt(playerStart).elevation()),
+                    CompassDirection.SE,
+                    true
+            ));
+            world.addComponent(playerId, new NavigationComponent(spec.view().moveSpeed()));
+            world.addComponent(playerId, new HealthComponent(spec.view().baseHp(), spec.view().baseHp(), 0));
+            world.addComponent(playerId, new CombatStatsComponent(
+                    spec.baseAttackDamage(),
+                    spec.primaryDamageType(),
+                    spec.attackRange(),
+                    spec.attackCooldownSeconds(),
+                    spec.critChance(),
+                    spec.critMultiplier(),
+                    spec.armorPenetration(),
+                    spec.resistances()
+            ));
+            world.addComponent(playerId, new CombatActionComponent());
+            InventoryComponent playerInv = new InventoryComponent(8, spec.maxCarryWeight());
+            for (Map.Entry<String, Integer> entry : spec.startingInventoryItems().entrySet()) {
+                playerInv.addItem(catalog.items().getOrThrow(entry.getKey()), entry.getValue());
+            }
+            world.addComponent(playerId, playerInv);
+
+            EquipmentComponent startingGear = new EquipmentComponent();
+            for (String itemId : spec.startingEquippedItemIds()) {
+                startingGear.equip(catalog.items().getOrThrow(itemId));
+            }
+            world.addComponent(playerId, startingGear);
+            world.addComponent(playerId, new SurvivalStatsComponent(spec.view().baseStamina(), 100, 1));
+            world.addComponent(playerId, new ActiveDialogueComponent());
+        }
 
         // 2. NPC Chronicler Vael
         EntityId npcId = world.createEntity();
@@ -179,7 +230,10 @@ public final class DemoScenarioFactory {
         ));
         world.addComponent(reliquaryId, new LootContainerComponent(List.of(
                 new ItemStack(catalog.items().getOrThrow("ancient_relic_shard"), 1),
-                new ItemStack(catalog.items().getOrThrow("warden_coat"), 1)
+                new ItemStack(catalog.items().getOrThrow("warden_coat"), 1),
+                new ItemStack(catalog.items().getOrThrow("mage_void_focus"), 1),
+                new ItemStack(catalog.items().getOrThrow("paladin_relic_halberd"), 1),
+                new ItemStack(catalog.items().getOrThrow("rogue_nightfang_blade"), 1)
         )));
 
         // 5. Hostile Enemies

@@ -12,6 +12,14 @@ import com.whatremain.javafx.iso.ScreenPoint;
 import com.whatremain.javafx.iso.TileBounds;
 import com.whatremain.javafx.iso.WallCutawayEvaluator;
 import com.whatremain.kernel.event.GameEvent;
+import com.whatremain.runtime.HerebosAbilityTriggeredEvent;
+import com.whatremain.runtime.HerebosEncounterTriggeredEvent;
+import com.whatremain.runtime.HerebosFinalWordsEvent;
+import com.whatremain.runtime.HerebosPhaseChangedEvent;
+import com.whatremain.runtime.LevelRestartedEvent;
+import com.whatremain.runtime.LevelTransitionedEvent;
+import com.whatremain.runtime.PlayerBuriedStatusEvent;
+import com.whatremain.runtime.WorldInteractionNoticeEvent;
 import com.whatremain.runtime.snapshot.ActionState;
 import com.whatremain.runtime.snapshot.EntityKind;
 import com.whatremain.runtime.snapshot.EntityView;
@@ -60,8 +68,37 @@ public final class IsometricCanvasRenderer {
     private final TerrainChunkCache chunkCache = new TerrainChunkCache();
     private final List<FloatingCombatText> floatingTexts = new ArrayList<>();
 
+    private List<TileView> cachedTileListRef;
+    private String cachedLevelSignature;
+    private int cachedMaxElevation;
+    private List<TileView> cachedWallTiles = List.of();
+    private List<TileView> cachedGoldenHazardTiles = List.of();
+
+    private double pulseClockSeconds;
+    private double goldSplashFlashTimer;
+    private List<HerebosAbilityTriggeredEvent.AffectedTile> goldSplashFlashTiles = List.of();
+    private double suffocationFlashTimer;
+    private List<HerebosAbilityTriggeredEvent.AffectedTile> suffocationFlashTiles = List.of();
+
     public IsometricCanvasRenderer(VisualAssetManager assets) {
         this.assets = Objects.requireNonNull(assets, "assets");
+    }
+
+    /**
+     * Purges visual asset caches and baked terrain chunks so modified PNGs in {@code ./assets/}
+     * take effect on the very next rendered frame.
+     */
+    public void reloadVisualAssets(WorldSnapshot snapshot) {
+        assets.reloadAssets();
+        chunkCache.clear();
+        if (snapshot != null) {
+            EntityView player = findPlayer(snapshot.entities());
+            double wx = player != null ? player.worldX() : snapshot.mapWidth() * 0.5;
+            double wy = player != null ? player.worldY() : snapshot.mapHeight() * 0.5;
+            double wz = player != null ? player.worldZ() : 0.0;
+            floatingTexts.add(new FloatingCombatText(
+                    "↻ Assets recargados (F5)", Color.web("#5eead4"), wx, wy, wz + 1.8, 1.5));
+        }
     }
 
     public void ingestEvents(List<GameEvent> events, WorldSnapshot currentSnapshot) {
@@ -76,6 +113,15 @@ public final class IsometricCanvasRenderer {
         int offsetIdx = 0;
         for (GameEvent event : events) {
             assets.onGameEvent(event);
+            if (event instanceof HerebosAbilityTriggeredEvent hab) {
+                if ("gold_splash".equals(hab.abilityId())) {
+                    this.goldSplashFlashTimer = 0.65;
+                    this.goldSplashFlashTiles = hab.affectedTiles();
+                } else if ("golden_suffocation_impact".equals(hab.abilityId())) {
+                    this.suffocationFlashTimer = 0.75;
+                    this.suffocationFlashTiles = hab.affectedTiles();
+                }
+            }
             String summary = summarizeEventForWorld(event);
             if (summary != null) {
                 Color color = chooseEventColor(event);
@@ -111,8 +157,26 @@ public final class IsometricCanvasRenderer {
         GraphicsContext gc = canvas.getGraphicsContext2D();
         gc.setImageSmoothing(false);
 
+        double dt = Math.max(0.0, frameDeltaSeconds);
+        pulseClockSeconds += dt;
+        if (goldSplashFlashTimer > 0.0) {
+            goldSplashFlashTimer = Math.max(0.0, goldSplashFlashTimer - dt);
+        }
+        if (suffocationFlashTimer > 0.0) {
+            suffocationFlashTimer = Math.max(0.0, suffocationFlashTimer - dt);
+        }
+
         Map<Long, EntityView> prevById = indexEntities(previousSnapshot);
         EntityView currentPlayer = findPlayer(currentSnapshot.entities());
+        String levelSig = (currentSnapshot.playerHud() != null
+                ? currentSnapshot.playerHud().campaignLevel() + "|" + currentSnapshot.playerHud().levelTitle()
+                : "") + "|" + currentSnapshot.mapWidth() + "x" + currentSnapshot.mapHeight();
+        boolean levelChanged = !Objects.equals(levelSig, cachedLevelSignature);
+        boolean tilesChanged = currentSnapshot.tiles() != cachedTileListRef;
+        if (levelChanged) {
+            prevById = Map.of();
+        }
+
         double playerWX = currentPlayer != null
                 ? interpolatedX(currentPlayer, prevById.get(currentPlayer.id()), interpolationAlpha)
                 : currentSnapshot.mapWidth() * 0.5;
@@ -123,13 +187,33 @@ public final class IsometricCanvasRenderer {
                 ? interpolatedZ(currentPlayer, prevById.get(currentPlayer.id()), interpolationAlpha)
                 : 0.0;
 
-        if (currentPlayer != null) {
+        if (tilesChanged || levelChanged) {
+            cachedTileListRef = currentSnapshot.tiles();
+            cachedLevelSignature = levelSig;
+            cachedMaxElevation = computeMaxElevation(cachedTileListRef);
+            List<TileView> walls = new ArrayList<>();
+            List<TileView> goldenHazards = new ArrayList<>();
+            for (TileView t : cachedTileListRef) {
+                if (t.blocksSight() || "golden_cage".equals(t.terrainId())) {
+                    walls.add(t);
+                }
+                if (t.terrainId() != null && (t.terrainId().contains("cracked_gold")
+                        || t.terrainId().contains("golden_fissure")
+                        || t.terrainId().contains("suffocation_pit"))) {
+                    goldenHazards.add(t);
+                }
+            }
+            cachedWallTiles = List.copyOf(walls);
+            cachedGoldenHazardTiles = List.copyOf(goldenHazards);
+            if (levelChanged && currentPlayer != null) {
+                camera.centerOnWorld(playerWX, playerWY, playerWZ);
+            }
+        } else if (currentPlayer != null) {
             camera.smoothFollowWorld(playerWX, playerWY, playerWZ, 0.16);
         }
 
-        int maxElevation = computeMaxElevation(currentSnapshot.tiles());
         TileBounds visibleBounds = IsometricProjection.computeVisibleTileBounds(
-                camera, currentSnapshot.mapWidth(), currentSnapshot.mapHeight(), maxElevation, 3);
+                camera, currentSnapshot.mapWidth(), currentSnapshot.mapHeight(), cachedMaxElevation, 3);
 
         Optional<EntityView> hoveredEntity = (input != null && input.isPointerInsideCanvas())
                 ? IsometricProjection.pickEntity(
@@ -148,8 +232,8 @@ public final class IsometricCanvasRenderer {
         renderLayer1TerrainChunks(gc, currentSnapshot, visibleBounds, camera);
 
         // Layer 2: Ground Decals, Tactical Tile Highlight & Foot Selection Rings
-        renderLayer2GroundDecals(gc, currentSnapshot, prevById, interpolationAlpha, hoveredTile.orElse(null),
-                hoveredEntity.orElse(null), camera);
+        renderLayer2GroundDecals(gc, currentSnapshot, prevById, interpolationAlpha, visibleBounds,
+                hoveredTile.orElse(null), hoveredEntity.orElse(null), camera);
 
         // Layer 3: Depth-Sorted Walls, Props, Drop Shadows & Dynamic Sprites + Wall Cutaway
         renderLayer3DepthSortedScene(
@@ -158,8 +242,8 @@ public final class IsometricCanvasRenderer {
 
         // Layer 4: World-Space Diegetic Health Bars, Hover Nameplates & Floating Combat Text
         renderLayer4WorldOverlays(
-                gc, currentSnapshot, prevById, interpolationAlpha, hoveredEntity.orElse(null),
-                frameDeltaSeconds, camera);
+                gc, currentSnapshot, prevById, interpolationAlpha, visibleBounds,
+                hoveredEntity.orElse(null), frameDeltaSeconds, camera);
     }
 
     private void renderLayer1TerrainChunks(
@@ -186,6 +270,7 @@ public final class IsometricCanvasRenderer {
             WorldSnapshot snapshot,
             Map<Long, EntityView> prevById,
             double alpha,
+            TileBounds visibleBounds,
             TileView hoveredTile,
             EntityView hoveredEntity,
             Camera2D camera) {
@@ -195,9 +280,54 @@ public final class IsometricCanvasRenderer {
             drawTileDiamond(gc, hoveredTile.col(), hoveredTile.row(), hoveredTile.elevation(), camera, fill, stroke);
         }
 
+        // Animated cracked gold & suffocation telegraphs on the floor tiles
+        if (!cachedGoldenHazardTiles.isEmpty()) {
+            double pulse = 0.55 + 0.35 * Math.sin(pulseClockSeconds * 10.0);
+            for (TileView t : cachedGoldenHazardTiles) {
+                if (!visibleBounds.contains(t.col(), t.row())) {
+                    continue;
+                }
+                boolean isFissure = t.terrainId().contains("fissure") || t.terrainId().contains("suffocation");
+                Color fill = isFissure
+                        ? Color.web("#f59e0b", 0.24 * pulse)
+                        : Color.web("#fbbf24", 0.20 * pulse);
+                Color stroke = isFissure
+                        ? Color.web("#fef08a", 0.90 * pulse)
+                        : Color.web("#fde047", 0.85 * pulse);
+                drawTileDiamond(gc, t.col(), t.row(), t.elevation(), camera, fill, stroke);
+            }
+        }
+
+        // Expanding flash over Gold Splash or Sofocacion Dorada impact tiles
+        if (goldSplashFlashTimer > 0.0 && !goldSplashFlashTiles.isEmpty()) {
+            double intensity = Math.min(1.0, goldSplashFlashTimer / 0.65);
+            Color splashFill = Color.web("#fef08a", 0.45 * intensity);
+            Color splashStroke = Color.web("#facc15", 0.95 * intensity);
+            for (HerebosAbilityTriggeredEvent.AffectedTile tile : goldSplashFlashTiles) {
+                if (visibleBounds.contains(tile.col(), tile.row())) {
+                    int elev = elevationAt(snapshot, tile.col(), tile.row());
+                    drawTileDiamond(gc, tile.col(), tile.row(), elev, camera, splashFill, splashStroke);
+                }
+            }
+        }
+        if (suffocationFlashTimer > 0.0 && !suffocationFlashTiles.isEmpty()) {
+            double intensity = Math.min(1.0, suffocationFlashTimer / 0.75);
+            Color erupFill = Color.web("#d97706", 0.48 * intensity);
+            Color erupStroke = Color.web("#fef08a", 0.95 * intensity);
+            for (HerebosAbilityTriggeredEvent.AffectedTile tile : suffocationFlashTiles) {
+                if (visibleBounds.contains(tile.col(), tile.row())) {
+                    int elev = elevationAt(snapshot, tile.col(), tile.row());
+                    drawTileDiamond(gc, tile.col(), tile.row(), elev, camera, erupFill, erupStroke);
+                }
+            }
+        }
+
         double zoom = camera.getZoom();
         for (EntityView entity : snapshot.entities()) {
             if (!entity.alive() || entity.kind() == EntityKind.PROP) {
+                continue;
+            }
+            if (!isEntityInsideBounds(entity, visibleBounds)) {
                 continue;
             }
             EntityView prev = prevById.get(entity.id());
@@ -207,17 +337,34 @@ public final class IsometricCanvasRenderer {
             ScreenPoint foot = IsometricProjection.worldToScreen(wx, wy, wz, camera);
 
             boolean isHovered = hoveredEntity != null && hoveredEntity.id() == entity.id();
+            String arch = entity.archetypeId() == null ? "" : entity.archetypeId();
             Color ringColor = switch (entity.kind()) {
-                case PLAYER -> Color.web("#f5b942", 0.75);
-                case ENEMY -> Color.web("#ef4444", isHovered ? 0.95 : 0.62);
+                case PLAYER -> (snapshot.playerHud() != null && snapshot.playerHud().playerBuried())
+                        ? Color.web("#fde047", 0.95)
+                        : Color.web("#f5b942", 0.75);
+                case ENEMY -> arch.contains("herebos")
+                        ? Color.web("#fbbf24", isHovered ? 1.0 : 0.92)
+                        : arch.contains("archon")
+                        ? Color.web("#f43f5e", isHovered ? 1.0 : 0.85)
+                        : Color.web("#ef4444", isHovered ? 0.95 : 0.62);
                 case NPC -> Color.web("#38bdf8", isHovered ? 0.95 : 0.62);
-                case LOOT -> Color.web("#eab308", isHovered ? 0.95 : 0.65);
+                case LOOT -> arch.contains("portal") || arch.contains("victory")
+                        ? Color.web("#c084fc", isHovered ? 1.0 : 0.82)
+                        : arch.contains("shrine")
+                        ? Color.web("#2dd4bf", isHovered ? 0.98 : 0.72)
+                        : arch.contains("glyph")
+                        ? Color.web("#38bdf8", isHovered ? 0.98 : 0.72)
+                        : Color.web("#eab308", isHovered ? 0.95 : 0.65);
                 default -> Color.TRANSPARENT;
             };
-            double rx = (isHovered ? 18.0 : 14.0) * zoom;
-            double ry = (isHovered ? 9.0 : 7.0) * zoom;
+            double baseRadius = arch.contains("portal") || arch.contains("victory")
+                    || arch.contains("archon") || arch.contains("herebos")
+                    ? 20.0
+                    : 14.0;
+            double rx = (isHovered ? baseRadius + 4.0 : baseRadius) * zoom;
+            double ry = rx * 0.5;
             gc.setStroke(ringColor);
-            gc.setLineWidth(isHovered ? 2.2 : 1.4);
+            gc.setLineWidth(isHovered ? 2.2 : 1.5);
             gc.strokeOval(foot.x() - rx, foot.y() - ry, rx * 2.0, ry * 2.0);
         }
     }
@@ -234,10 +381,10 @@ public final class IsometricCanvasRenderer {
             Camera2D camera) {
         List<RenderableItem> renderQueue = new ArrayList<>();
 
-        // Sight-blocking vertical wall columns within visible bounds
+        // Sight-blocking vertical wall columns from pre-indexed wall list within visible bounds
         long wallBaseId = 1_000_000L;
-        for (TileView tile : snapshot.tiles()) {
-            if (!tile.blocksSight() || !visibleBounds.contains(tile.col(), tile.row())) {
+        for (TileView tile : cachedWallTiles) {
+            if (!visibleBounds.contains(tile.col(), tile.row())) {
                 continue;
             }
             long id = wallBaseId + (long) tile.row() * 10_000L + tile.col();
@@ -253,8 +400,11 @@ public final class IsometricCanvasRenderer {
                     tile));
         }
 
-        // Dynamic entities & props
+        // Dynamic entities & props culled against visible frustum bounds
         for (EntityView entity : snapshot.entities()) {
+            if (!isEntityInsideBounds(entity, visibleBounds)) {
+                continue;
+            }
             EntityView prev = prevById.get(entity.id());
             double wx = interpolatedX(entity, prev, alpha);
             double wy = interpolatedY(entity, prev, alpha);
@@ -276,6 +426,9 @@ public final class IsometricCanvasRenderer {
         for (RenderableItem item : sorted) {
             if (item.payload() instanceof TileView wallTile) {
                 double cutawayAlpha = WallCutawayEvaluator.computeAlpha(item, playerWX, playerWY, playerWZ);
+                if ("golden_cage".equals(wallTile.terrainId())) {
+                    cutawayAlpha = Math.min(cutawayAlpha, 0.88);
+                }
                 SpriteFrame frame = assets.resolveWallBlock(wallTile.terrainId(), wallTile.elevation());
                 ScreenPoint anchor = IsometricProjection.tileCenterToScreen(
                         wallTile.col(), wallTile.row(), wallTile.elevation(), camera);
@@ -289,6 +442,10 @@ public final class IsometricCanvasRenderer {
             } else if (item.payload() instanceof EntityView entity) {
                 ScreenPoint foot = IsometricProjection.worldToScreen(
                         item.centerWorldX(), item.centerWorldY(), item.worldZ(), camera);
+
+                boolean isBuriedPlayer = entity.kind() == EntityKind.PLAYER
+                        && snapshot.playerHud() != null
+                        && snapshot.playerHud().playerBuried();
 
                 // Elliptical drop shadow anchored on ground plane
                 if (entity.alive()) {
@@ -304,7 +461,12 @@ public final class IsometricCanvasRenderer {
                         entity.facing(),
                         entity.actionState(),
                         snapshot.tickNumber());
-                drawSpriteFrame(gc, frame, foot.x(), foot.y(), zoom);
+                double spriteAnchorY = isBuriedPlayer ? foot.y() + 10.0 * zoom : foot.y();
+                drawSpriteFrame(gc, frame, foot.x(), spriteAnchorY, zoom);
+
+                if (isBuriedPlayer) {
+                    drawBuriedInGoldMound(gc, foot.x(), foot.y(), zoom);
+                }
             }
         }
     }
@@ -314,14 +476,18 @@ public final class IsometricCanvasRenderer {
             WorldSnapshot snapshot,
             Map<Long, EntityView> prevById,
             double alpha,
+            TileBounds visibleBounds,
             EntityView hoveredEntity,
             double frameDeltaSeconds,
             Camera2D camera) {
         double zoom = camera.getZoom();
 
-        // World-space health bars above damaged actors or hovered target
+        // World-space health bars above damaged actors or hovered target (culled by visibleBounds)
         for (EntityView entity : snapshot.entities()) {
             if (!entity.alive() || entity.maxHp() <= 0 || entity.kind() == EntityKind.LOOT || entity.kind() == EntityKind.PROP) {
+                continue;
+            }
+            if (!isEntityInsideBounds(entity, visibleBounds)) {
                 continue;
             }
             boolean isHovered = hoveredEntity != null && hoveredEntity.id() == entity.id();
@@ -356,10 +522,17 @@ public final class IsometricCanvasRenderer {
         if (hoveredEntity != null) {
             ScreenPoint foot = IsometricProjection.worldToScreen(
                     hoveredEntity.worldX(), hoveredEntity.worldY(), hoveredEntity.worldZ(), camera);
+            String arch = hoveredEntity.archetypeId() == null ? "" : hoveredEntity.archetypeId();
             String actionHint = switch (hoveredEntity.kind()) {
                 case ENEMY -> " [Atacar]";
                 case NPC -> " [Hablar]";
-                case LOOT -> " [Saquear]";
+                case LOOT -> arch.contains("portal") || arch.contains("victory")
+                        ? " [Cruzar]"
+                        : arch.contains("shrine")
+                        ? " [Consagrar]"
+                        : arch.contains("glyph")
+                        ? " [Recoger]"
+                        : " [Saquear]";
                 default -> "";
             };
             String label = hoveredEntity.displayName() + actionHint;
@@ -407,6 +580,31 @@ public final class IsometricCanvasRenderer {
                 frame.atlasImage(),
                 frame.srcX(), frame.srcY(), frame.srcW(), frame.srcH(),
                 destX, destY, destW, destH);
+    }
+
+    private static void drawBuriedInGoldMound(
+            GraphicsContext gc, double footX, double footY, double zoom) {
+        double mw = 22.0 * zoom;
+        double mh = 12.0 * zoom;
+        gc.setFill(Color.web("#92400e", 0.92));
+        gc.fillOval(footX - mw, footY - mh, mw * 2.0, mh * 2.0);
+        gc.setStroke(Color.web("#fde047", 0.95));
+        gc.setLineWidth(2.0);
+        gc.strokeOval(footX - mw, footY - mh, mw * 2.0, mh * 2.0);
+        // Cracked molten gold fissures over the tomb
+        gc.strokeLine(footX - mw * 0.65, footY - 2.0 * zoom, footX + mw * 0.45, footY + 3.0 * zoom);
+        gc.strokeLine(footX + mw * 0.55, footY - 3.0 * zoom, footX - mw * 0.35, footY + 4.0 * zoom);
+    }
+
+    private static int elevationAt(WorldSnapshot snapshot, int col, int row) {
+        if (snapshot == null || col < 0 || row < 0 || col >= snapshot.mapWidth() || row >= snapshot.mapHeight()) {
+            return 0;
+        }
+        int idx = row * snapshot.mapWidth() + col;
+        if (idx >= 0 && idx < snapshot.tiles().size()) {
+            return snapshot.tiles().get(idx).elevation();
+        }
+        return 0;
     }
 
     private static void drawTileDiamond(
@@ -478,9 +676,51 @@ public final class IsometricCanvasRenderer {
         return prev == null ? curr.worldZ() : prev.worldZ() + (curr.worldZ() - prev.worldZ()) * alpha;
     }
 
+    private static boolean isEntityInsideBounds(EntityView entity, TileBounds bounds) {
+        if (bounds == null || bounds.isEmpty()) {
+            return false;
+        }
+        int col = (int) Math.floor(entity.worldX());
+        int row = (int) Math.floor(entity.worldY());
+        return col >= bounds.minCol() - 2
+                && col <= bounds.maxCol() + 2
+                && row >= bounds.minRow() - 2
+                && row <= bounds.maxRow() + 2;
+    }
+
     private static String summarizeEventForWorld(GameEvent event) {
         if (event == null) {
             return null;
+        }
+        if (event instanceof HerebosFinalWordsEvent) {
+            return "☠ ¡Ja, ja, ja...! ¡Lo perderás todo!";
+        }
+        if (event instanceof HerebosPhaseChangedEvent pc) {
+            return pc.announcementEs();
+        }
+        if (event instanceof HerebosAbilityTriggeredEvent hab) {
+            return switch (hab.abilityId()) {
+                case "golden_cage_telegraph" -> "⚠ ¡Jaula de Oro!";
+                case "gold_splash" -> "✦ ¡GOLD SPLASH! (-15)";
+                case "golden_suffocation_telegraph" -> "⚠ ¡Casillas de Sofocación Dorada!";
+                case "golden_suffocation_impact" -> "☠ ¡SOFOCACIÓN DORADA!";
+                default -> null;
+            };
+        }
+        if (event instanceof PlayerBuriedStatusEvent pbs) {
+            return pbs.buried() ? "⛓ ¡ENTERRADO EN ORO!" : "✦ Libre de la sepultura dorada";
+        }
+        if (event instanceof HerebosEncounterTriggeredEvent) {
+            return "✦ Sala de las Riquezas — Herebos Fiel";
+        }
+        if (event instanceof LevelRestartedEvent lr) {
+            return "☠ Has caído — Reiniciando " + lr.levelTitle();
+        }
+        if (event instanceof LevelTransitionedEvent lt) {
+            return lt.campaignCompleted() ? "★ ¡VICTORIA!" : "⟁ " + lt.levelTitle();
+        }
+        if (event instanceof WorldInteractionNoticeEvent notice) {
+            return notice.messageEs();
         }
         String simpleName = event.getClass().getSimpleName();
         String lower = simpleName.toLowerCase(Locale.ROOT);
@@ -503,6 +743,11 @@ public final class IsometricCanvasRenderer {
     }
 
     private static Color chooseEventColor(GameEvent event) {
+        if (event instanceof HerebosAbilityTriggeredEvent
+                || event instanceof HerebosPhaseChangedEvent
+                || event instanceof PlayerBuriedStatusEvent) {
+            return Color.web("#fde047");
+        }
         String lower = event.getClass().getSimpleName().toLowerCase(Locale.ROOT);
         if (lower.contains("damage") || lower.contains("attack") || lower.contains("hit")) {
             return Color.web("#f87171");

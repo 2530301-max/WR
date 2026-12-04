@@ -1,1 +1,4 @@
 com\whatremain\runtime\GameSessionHeadlessSimulationTest.class
+com\whatremain\runtime\CharacterClassesAndPersistenceTest.class
+com\whatremain\runtime\FiveLevelCampaignProgressionTest.class
+com\whatremain\runtime\HerebosBossFightTest.class

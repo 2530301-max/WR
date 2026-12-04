@@ -401,3 +401,16 @@ En [GameSession.java](file:///C:/Opens/what-remain/whatremain-runtime/src/main/j
 3. **`updateMovementSystem`**: Avanza *waypoints* A* o movimiento continuo con *wall sliding*, sincroniza `worldZ` con la elevación de la celda pisada, emite `EntityMovedEvent` y cierra diálogos si el jugador se aleja del interlocutor.
 4. **`updateCombatAndInteractionSystem`**: Descuenta enfriamientos, ejecuta saqueos/aperturas de diálogo al llegar al rango de interacción y resuelve ataques cuerpo a cuerpo/arcanos otorgando XP.
 5. **`updateSurvivalSystem` + `buildSnapshot()`**: Aplica peligros ambientales de terreno, regeneración de estamina, daño por corrupción crítica y ensambla el nuevo `WorldSnapshot` inmutable.
+
+#### F. Clases Jugables ARPG, Habilidades Iniciales y Persistencia (`whatremain-runtime`)
+
+- **Catálogo Centralizado de Clases ([CharacterClassCatalog.java](file:///C:/Opens/what-remain/whatremain-runtime/src/main/java/com/whatremain/runtime/CharacterClassCatalog.java) y [CharacterClassId.java](file:///C:/Opens/what-remain/whatremain-runtime/src/main/java/com/whatremain/runtime/CharacterClassId.java))**:
+  - `GameSession.availableClasses()` expone en orden `[MAGE, PALADIN, ROGUE]` registros inmutables [CharacterClassView.java](file:///C:/Opens/what-remain/whatremain-runtime/src/main/java/com/whatremain/runtime/snapshot/CharacterClassView.java) con barras normalizadas `0..100` ([CharacterStatsBarView.java](file:///C:/Opens/what-remain/whatremain-runtime/src/main/java/com/whatremain/runtime/snapshot/CharacterStatsBarView.java)) y habilidad inicial ([StartingSkillView.java](file:///C:/Opens/what-remain/whatremain-runtime/src/main/java/com/whatremain/runtime/snapshot/StartingSkillView.java)).
+  - `GameSession.createNewSession(CharacterClassId)` instancia al superviviente con `archetypeId` específico (`player_mage`, `player_paladin`, `player_rogue`), estadísticas reales diferenciadas y alcance/velocidad propios, manteniendo `GameSession.createDemoSession()` intacto.
+- **Ejecución de Habilidad de Clase ([UseClassAbilityCommand.java](file:///C:/Opens/what-remain/whatremain-runtime/src/main/java/com/whatremain/runtime/command/UseClassAbilityCommand.java))**:
+  - Valida vigor disponible y enfriamiento (`classAbilityCooldownRemaining()`), emite [ClassAbilityUsedEvent.java](file:///C:/Opens/what-remain/whatremain-runtime/src/main/java/com/whatremain/runtime/ClassAbilityUsedEvent.java) y ejecuta:
+    - **Mago (*Nova de Ceniza Arcana*)**: Explosión `ARCANE_BLIGHT` en área (`4.5` celdas) contra todos los enemigos vivos cercanos.
+    - **Paladín (*Égida Consagrada*)**: Curación inmediata, purga de corrupción (`CorruptionChangedEvent`) y onda de choque física cercana.
+    - **Ladrón (*Paso Sombrío*)**: Desplazamiento instantáneo junto al enemigo hostil más próximo (`EntityMovedEvent`) seguido de cuchillada con golpe crítico garantizado.
+- **Persistencia Ligera en Java Puro (`saveToFile` / `loadFromFile` / `hasSavedSession`)**:
+  - Serializa y restaura en formato UTF-8 `.properties` (`java.util.Properties`, cero dependencias externas ni de UI) la clase elegida, coordenadas `(worldX, worldY, worldZ)`, orientación, HP/HP máx., vigor, corrupción, nivel, XP, equipamiento, inventario y banderas narrativas para alimentar el flujo **Continuar** del Menú Principal.

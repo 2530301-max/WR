@@ -69,17 +69,18 @@ flowchart LR
 
 ---
 
-## 2. Mapa de Navegación de los 5 Entregables Arquitectónicos
+## 2. Mapa de Navegación de los Entregables y Guías Técnicas
 
-Toda la especificación detallada en español se organiza en tres documentos técnicos bajo `docs/`, respaldados por la implementación ejecutable de la **Fase 1**:
+Toda la especificación detallada en español se organiza en cuatro documentos técnicos bajo `docs/`, respaldados por la implementación ejecutable de la **Fase 1** y el pipeline editable de assets en [`assets/`](assets/README.md):
 
-| Entregable Solicitado | Documento Maestro | Síntesis de Contenidos Clave |
+| Entregable / Guía | Documento Maestro | Síntesis de Contenidos Clave |
 | :--- | :--- | :--- |
 | **1. Estructura de paquetes y módulos**, responsabilidades y matriz de dependencias permitidas | [`docs/01-modulos-y-capa-logica.md`](docs/01-modulos-y-capa-logica.md) *(§1 – §2)* | Árbol de los 7 módulos Maven/JPMS, matriz explícita de dependencias prohibiendo `javafx.*` en lógica, encapsulación fuerte de `whatremain-runtime` y partición limpia de **gestión de recursos** entre definiciones lógicas (`AssetId`, `DefinitionRegistry`) y activos visuales (`VisualAssetCatalog`). |
 | **2. Interfaces y clases principales de la capa lógica** (entidades, mundo, combate, inventario, diálogos, eventos) | [`docs/01-modulos-y-capa-logica.md`](docs/01-modulos-y-capa-logica.md) *(§3)* | ECS tipado (`EntityId`, `Component`, `EntityWorld`, `GameSystem`), protocolo CQRS en tiempo real (`CommandQueue`, `EventBus`, `WorldSnapshot`), mundo lógico (`GridCoord`, `WorldPos`, `IsometricMap`, LoS Bresenham 3D, `AStarPathfinder`), combate (`CombatResolver`, `ResistanceProfile`, `AiBehaviorComponent`), inventario/supervivencia (`InventoryComponent`, `EquipmentComponent`, `SurvivalStatsComponent`) y diálogos (`DialogueContext`, `DialogueCondition`, `sealed interface DialogueEffect`, `DialogueTree`). |
-| **3. Punto de integración con JavaFX** (game loop, renderizado isométrico y traducción de entrada a comandos) | [`docs/02-javafx-e-isometrico.md`](docs/02-javafx-e-isometrico.md) *(§1 – §2)* | `FixedStepGameLoop` sobre `AnimationTimer` con acumulador fijo (`FIXED_DT = 1/60s`), tope anti-*spiral of death* e interpolación `alpha`; `JavaFxInputController` + `InputTranslator` (conversión ortogonal WASD isométrica y *picking* contextual ratón $\rightarrow$ `GameCommand`); y `VisualAssetManager` / `VisualAssetCatalog` con pivote en los pies y respaldo procedural. |
+| **3. Punto de integración con JavaFX** (game loop, renderizado isométrico y traducción de entrada a comandos) | [`docs/02-javafx-e-isometrico.md`](docs/02-javafx-e-isometrico.md) *(§1 – §2)* | `FixedStepGameLoop` sobre `AnimationTimer` con acumulador fijo (`FIXED_DT = 1/60s`), tope anti-*spiral of death* e interpolación `alpha`; `JavaFxInputController` + `InputTranslator` (conversión ortogonal WASD isométrica y *picking* contextual ratón $\rightarrow$ `GameCommand`); y `VisualAssetManager` / `VisualAssetCatalog` con pivote en los pies, carga PNG externa/classpath y respaldo procedural. |
 | **4. Estrategia de renderizado isométrico 2D en JavaFX** (coordenadas, ordenamiento de profundidad y capas) | [`docs/02-javafx-e-isometrico.md`](docs/02-javafx-e-isometrico.md) *(§3)* | Arquitectura híbrida `StackPane(Canvas, HudAndDialogueOverlay)`, álgebra exacta dimétrica `2:1` (`64x32 px`, `ELEVATION_STEP = 16 px`), *picking* inverso consciente de elevación, *frustum culling* analítico, Algoritmo del Pintor topológico sub-celda (`RenderQueueSorter`), huellas multi-celda, translucidez elíptica de muros (`WallCutawayEvaluator`) y pipeline de 6 capas (Capas 0..5 con `TerrainChunkCache`). |
 | **5. Plan de implementación por fases ordenado por dependencias**, trade-offs de diseño y estrategia de pruebas unitarias | [`docs/03-fases-tradeoffs-y-testing.md`](docs/03-fases-tradeoffs-y-testing.md) *(§1 – §3)* | Hoja de ruta incremental **Fases 1 a 6** comenzando por el *Vertical Architectural Slice* jugable; 5 tablas comparativas de trade-offs (ECS tipado vs OOP vs Archetype ECS; Snapshots/Commands vs `Observable`; Tiempo real táctico vs Turnos; `Canvas` híbrido vs SceneGraph; hilo único fixed-step vs hilo dedicado); y catálogo de 8 familias de tests JUnit 5 *headless* + barreras JPMS/ArchUnit. |
+| **6. Guía práctica de Assets y Modificación (`F5`)** | [`docs/04-guia-de-assets-y-modificacion.md`](docs/04-guia-de-assets-y-modificacion.md) | Catálogo completo de todos los `terrainId` (8), `archetypeId` (9) e `itemId` (5) reales del juego, cascada `Disco externo (./assets/) -> Classpath -> Procedural`, plantillas en píxeles/pivotes para baldosas `64x32`, muros, *sprite sheets* de 8 direcciones e iconos, recarga en caliente con `F5` y recetas paso a paso para añadir contenido nuevo. |
 
 ---
 
@@ -106,10 +107,12 @@ El repositorio incluye una implementación completa, compilable y jugable de la 
 c:\Opens\what-remain\
 ├── ARCHITECTURE.md                            # Índice ejecutivo y guía de compilación/ejecución
 ├── pom.xml                                    # Agregador Maven (Java 21, 7 módulos en orden topológico)
+├── assets/                                    # Carpeta editable de PNGs externos (tiles, walls, entities, icons) + F5
 ├── docs/
 │   ├── 01-modulos-y-capa-logica.md            # Entregables 1 y 2
 │   ├── 02-javafx-e-isometrico.md              # Entregables 3 y 4
-│   └── 03-fases-tradeoffs-y-testing.md        # Entregable 5, Trade-offs y Estrategia de Testing
+│   ├── 03-fases-tradeoffs-y-testing.md        # Entregable 5, Trade-offs y Estrategia de Testing
+│   └── 04-guia-de-assets-y-modificacion.md    # Guía práctica de Assets, Sprite Sheets, IDs y Modding
 ├── whatremain-kernel/                         # ECS tipado, CommandQueue, EventBus, AssetId, DefinitionRegistry
 ├── whatremain-world/                          # GridCoord, WorldPos, IsometricMap (elevación/LoS), AStarPathfinder
 ├── whatremain-combat/                         # CombatResolver, DamagePacket, ResistanceProfile, AiBehaviorComponent
@@ -134,7 +137,7 @@ La base de código ha sido verificada automáticamente frente a todas las invari
 
 - **Aislamiento de Capas Verificado (`0` fugas)**: escaneo estático completo sobre `.java` y `pom.xml` en `whatremain-kernel`, `whatremain-world`, `whatremain-combat`, `whatremain-inventory`, `whatremain-dialogue` y `whatremain-runtime` confirma **cero referencias** a `javafx.*`, `org.openjfx.*`, `java.awt.*` o `javax.swing.*`.
 - **Encapsulación JPMS Estricta**: `whatremain-runtime` exporta únicamente `com.whatremain.runtime`, `com.whatremain.runtime.command` y `com.whatremain.runtime.snapshot`; los módulos internos y el paquete `content` permanecen inaccesibles para `whatremain-javafx`.
-- **Compilación y Pruebas Unitarias (`36 / 36` tests JUnit 5 en verde)**:
+- **Compilación y Pruebas Unitarias (`40 / 40` tests JUnit 5 en verde)**:
 
 | Módulo | Clases de Prueba | Tests | Qué Valida (100 % Headless) |
 | :--- | :--- | :---: | :--- |
@@ -144,8 +147,8 @@ La base de código ha sido verificada automáticamente frente a todas las invari
 | `whatremain-inventory` | `InventoryAndSurvivalTest` | 3 | Apilamiento de ítems, cálculo de peso/sobrecarga, bonos de equipo, corrupción y subida de nivel. |
 | `whatremain-dialogue` | `DialogueTreeEvaluationTest` | 1 | Visibilidad/disponibilidad condicional de opciones y despacho de efectos desacoplados. |
 | `whatremain-runtime` | `GameSessionHeadlessSimulationTest` | 4 | Partida completa multi-tick sin UI (movimiento A*, saqueo, combate, uso de ítem y diálogo). |
-| `whatremain-javafx` | `IsometricProjectionTest`, `RenderQueueSorterTest`, `InputTranslatorTest`, `FixedStepClockTest`, `JavaFxRuntimeContractIntegrationTest` | 17 | Ida y vuelta mundo $\leftrightarrow$ pantalla con cámara/elevación, orden topológico Painter's Algorithm, traducción de input y contrato runtime. |
-| **Total Reactor** | **11 suites JUnit 5** | **36** | **0 fallos, 0 errores, ejecución total < 10 s** |
+| `whatremain-javafx` | `IsometricProjectionTest`, `RenderQueueSorterTest`, `InputTranslatorTest`, `FixedStepClockTest`, `JavaFxRuntimeContractIntegrationTest`, `AssetPipelineTest` | 21 | Ida y vuelta mundo $\leftrightarrow$ pantalla con cámara/elevación, Painter's Algorithm, traducción de input, cascada de resolución de assets/sprite sheets y contrato runtime. |
+| **Total Reactor** | **12 suites JUnit 5** | **40** | **0 fallos, 0 errores, ejecución total < 10 s** |
 
 ---
 
@@ -155,7 +158,7 @@ La base de código ha sido verificada automáticamente frente a todas las invari
 - **JDK 21+** (`java -version`)
 - **Apache Maven 3.9+** (`mvn -version`)
 
-### 1. Compilar todo el reactor y ejecutar las 36 pruebas unitarias (modo headless)
+### 1. Compilar todo el reactor y ejecutar las 40 pruebas unitarias (modo headless)
 ```powershell
 cd c:\Opens\what-remain
 mvn clean test
@@ -195,3 +198,4 @@ mvn javafx:run "-Djavafx.args=--smoke-test"
 | **Arrastrar Clic Derecho / Central** | Desplaza libremente la cámara (`Camera2D`) por el mapa. |
 | **Rueda del Ratón** | Zoom progresivo centrado en el cursor (`0.5x` – `2.5x`). |
 | **`Espacio` o `C`** | Recentra y reactiva el seguimiento suave de cámara sobre el superviviente. |
+| **`F5`** | Recarga en caliente los assets PNG/sprite sheets desde `./assets/` e invalida la caché de terreno sin reiniciar. |

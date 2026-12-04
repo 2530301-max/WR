@@ -9,7 +9,10 @@ module com.whatremain.javafx {
     exports com.whatremain.javafx;
     exports com.whatremain.javafx.iso;
     exports com.whatremain.javafx.input;
+    exports com.whatremain.javafx.input.binding;
     exports com.whatremain.javafx.asset;
     exports com.whatremain.javafx.render;
     exports com.whatremain.javafx.ui;
+    exports com.whatremain.javafx.ui.cutscene;
+    exports com.whatremain.javafx.ui.screens;
 }

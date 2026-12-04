@@ -47,4 +47,10 @@ public final class EquipmentComponent implements Component {
                 .mapToInt(i -> i.effect().bonusArmor())
                 .sum();
     }
+
+    public int totalAttackStaminaCost() {
+        return equipped.values().stream()
+                .mapToInt(i -> Math.max(0, i.effect().staminaCost()))
+                .sum();
+    }
 }

@@ -9,6 +9,7 @@ import com.whatremain.combat.component.HealthComponent;
 import com.whatremain.combat.damage.CombatResolver;
 import com.whatremain.combat.damage.DamagePacket;
 import com.whatremain.combat.damage.DamageResolution;
+import com.whatremain.combat.damage.DamageType;
 import com.whatremain.combat.damage.ResistanceProfile;
 import com.whatremain.combat.event.AttackExecutedEvent;
 import com.whatremain.combat.event.EntityDiedEvent;
@@ -33,8 +34,10 @@ import com.whatremain.inventory.component.InventoryComponent;
 import com.whatremain.inventory.component.LootContainerComponent;
 import com.whatremain.inventory.event.CorruptionChangedEvent;
 import com.whatremain.inventory.event.ItemAcquiredEvent;
+import com.whatremain.inventory.event.ItemUseRejectedEvent;
 import com.whatremain.inventory.event.ItemUsedEvent;
 import com.whatremain.inventory.event.LevelUpEvent;
+import com.whatremain.inventory.item.EquipmentSlot;
 import com.whatremain.inventory.item.ItemCategory;
 import com.whatremain.inventory.item.ItemDefinition;
 import com.whatremain.inventory.item.ItemEffect;
@@ -53,18 +56,28 @@ import com.whatremain.runtime.command.ChooseDialogueOptionCommand;
 import com.whatremain.runtime.command.InteractWithEntityCommand;
 import com.whatremain.runtime.command.MovePlayerDirectionCommand;
 import com.whatremain.runtime.command.MovePlayerToCommand;
+import com.whatremain.runtime.command.UseClassAbilityCommand;
 import com.whatremain.runtime.command.UseInventorySlotCommand;
+import com.whatremain.runtime.content.CampaignLevelFactory;
+import com.whatremain.runtime.content.CampaignLevelFactory.CarriedPlayerState;
+import com.whatremain.runtime.content.CampaignLevelFactory.LevelSetup;
+import com.whatremain.runtime.content.CollectibleGlyphComponent;
 import com.whatremain.runtime.content.CoreContentCatalog;
 import com.whatremain.runtime.content.DemoScenarioFactory;
 import com.whatremain.runtime.content.DemoScenarioFactory.DemoWorldSetup;
+import com.whatremain.runtime.content.InteractiveShrineComponent;
+import com.whatremain.runtime.content.LevelPortalComponent;
 import com.whatremain.runtime.snapshot.ActionState;
 import com.whatremain.runtime.snapshot.ActiveDialogueView;
+import com.whatremain.runtime.snapshot.CharacterClassView;
 import com.whatremain.runtime.snapshot.DialogueOptionView;
 import com.whatremain.runtime.snapshot.EntityKind;
 import com.whatremain.runtime.snapshot.EntityView;
+import com.whatremain.runtime.snapshot.EquippedItemView;
 import com.whatremain.runtime.snapshot.FacingDirection;
 import com.whatremain.runtime.snapshot.ItemSlotView;
 import com.whatremain.runtime.snapshot.PlayerHudView;
+import com.whatremain.runtime.snapshot.StartingSkillView;
 import com.whatremain.runtime.snapshot.TileView;
 import com.whatremain.runtime.snapshot.WorldSnapshot;
 import com.whatremain.world.component.IdentityComponent;
@@ -80,12 +93,21 @@ import com.whatremain.world.map.LogicalTile;
 import com.whatremain.world.pathfinding.AStarPathfinder;
 import com.whatremain.world.pathfinding.Pathfinder;
 
+import java.io.IOException;
+import java.io.Reader;
+import java.io.UncheckedIOException;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.Random;
 import java.util.Set;
 import java.util.random.RandomGenerator;
@@ -104,20 +126,42 @@ public final class GameSession {
     private static final double INTERACT_POSTURE_DURATION = 0.30;
     private static final double DIRECTIONAL_INPUT_GRACE_SECONDS = 0.15;
     private static final double MAX_DIALOGUE_DISTANCE = 3.50;
+    private static final double AI_SLEEP_RADIUS = 18.0;
+
+    private static final String SAVE_FORMAT_VERSION = "1";
 
     private final CoreContentCatalog catalog;
-    private final IsometricMap map;
-    private final EntityWorld world;
-    private final EntityId playerId;
+    private IsometricMap map;
+    private EntityWorld world;
+    private EntityId playerId;
+    private final CharacterClassId playerClassId;
+    private final boolean classicDemoMode;
     private final CommandQueue commandQueue;
     private final EventBus eventBus;
     private final Pathfinder pathfinder;
     private final CombatResolver combatResolver;
-    private final List<TileView> immutableTileViews;
+    private final HerebosBossController herebosBossController;
+    private List<TileView> immutableTileViews;
     private final List<GameSystem> systems;
+
+    private int currentCampaignLevel;
+    private final int totalCampaignLevels;
+    private String currentLevelTitle;
+    private int requiredGlyphs;
+    private int collectedGlyphs;
+    private boolean campaignCompleted;
+    private boolean herebosHallActive;
+    private boolean herebosExitSpawned;
+    private EntityId herebosExitEntityId;
+    private double herebosExitTouchGraceSeconds;
+    private int pendingTargetLevel;
+    private boolean pendingHerebosEncounter;
+    private boolean pendingLevelRestart;
+    private LevelCheckpoint levelEntryCheckpoint;
 
     private long tickNumber;
     private double playerDirectionalGraceSeconds;
+    private double classAbilityCooldownRemaining;
     private double staminaRegenAccumulator;
     private double criticalCorruptionDotAccumulator;
     private WorldSnapshot cachedSnapshot;
@@ -129,24 +173,109 @@ public final class GameSession {
             EntityId playerId,
             RandomGenerator rng
     ) {
+        this(catalog, map, world, playerId, CharacterClassId.PALADIN, true,
+                1, 1, "Ruinas del Bastión Ceniza", 0, rng);
+    }
+
+    public GameSession(
+            CoreContentCatalog catalog,
+            IsometricMap map,
+            EntityWorld world,
+            EntityId playerId,
+            CharacterClassId playerClassId,
+            boolean classicDemoMode,
+            RandomGenerator rng
+    ) {
+        this(catalog, map, world, playerId, playerClassId, classicDemoMode,
+                1, classicDemoMode ? 1 : CampaignLevelFactory.TOTAL_CAMPAIGN_LEVELS,
+                classicDemoMode ? "Ruinas del Bastión Ceniza" : "Nivel 1 — Umbral de Ceniza",
+                0, rng);
+    }
+
+    private GameSession(
+            CoreContentCatalog catalog,
+            IsometricMap map,
+            EntityWorld world,
+            EntityId playerId,
+            CharacterClassId playerClassId,
+            boolean classicDemoMode,
+            int currentCampaignLevel,
+            int totalCampaignLevels,
+            String currentLevelTitle,
+            int requiredGlyphs,
+            RandomGenerator rng
+    ) {
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.map = Objects.requireNonNull(map, "map");
         this.world = Objects.requireNonNull(world, "world");
         this.playerId = Objects.requireNonNull(playerId, "playerId");
+        this.playerClassId = Objects.requireNonNull(playerClassId, "playerClassId");
+        this.classicDemoMode = classicDemoMode;
+        this.currentCampaignLevel = Math.max(1, currentCampaignLevel);
+        this.totalCampaignLevels = Math.max(1, totalCampaignLevels);
+        this.currentLevelTitle = Objects.requireNonNull(currentLevelTitle, "currentLevelTitle");
+        this.requiredGlyphs = Math.max(0, requiredGlyphs);
         this.commandQueue = new CommandQueue();
         this.eventBus = new EventBus();
         this.pathfinder = new AStarPathfinder();
         this.combatResolver = new CombatResolver(Objects.requireNonNull(rng, "rng"));
+        this.herebosBossController = new HerebosBossController(
+                this.catalog,
+                this.eventBus,
+                this.combatResolver,
+                this.pathfinder,
+                (killerId, xpReward) -> onEntityDefeated(this.playerId, killerId, xpReward));
         this.immutableTileViews = buildTileViews(map);
 
         registerCommandHandlers();
         this.systems = List.of(
                 this::updateAiSystem,
+                this::updateHerebosBossSystem,
                 this::updateMovementSystem,
                 this::updateCombatAndInteractionSystem,
                 this::updateSurvivalSystem
         );
+        this.herebosBossController.reset(this.map, this.world, this.playerId);
+        this.levelEntryCheckpoint = captureLevelCheckpoint();
         this.cachedSnapshot = buildSnapshot();
+    }
+
+    /**
+     * Returns all selectable ARPG classes in canonical display order {@code [MAGE, PALADIN, ROGUE]}.
+     */
+    public static List<CharacterClassView> availableClasses() {
+        return CharacterClassCatalog.availableClasses();
+    }
+
+    /**
+     * Creates a new 5-level campaign session starting at Level 1 for the chosen ARPG {@link CharacterClassId}.
+     */
+    public static GameSession createNewSession(CharacterClassId classId) {
+        return createNewSession(classId, 1, new Random(42L));
+    }
+
+    public static GameSession createNewSession(CharacterClassId classId, RandomGenerator rng) {
+        return createNewSession(classId, 1, rng);
+    }
+
+    public static GameSession createNewSession(CharacterClassId classId, int startLevel, RandomGenerator rng) {
+        Objects.requireNonNull(classId, "classId");
+        Objects.requireNonNull(rng, "rng");
+        CoreContentCatalog catalog = new CoreContentCatalog();
+        LevelSetup setup = CampaignLevelFactory.buildLevel(catalog, classId, startLevel, null);
+        return new GameSession(
+                catalog,
+                setup.map(),
+                setup.world(),
+                setup.playerId(),
+                classId,
+                false,
+                setup.levelNumber(),
+                CampaignLevelFactory.TOTAL_CAMPAIGN_LEVELS,
+                setup.levelTitle(),
+                setup.requiredGlyphs(),
+                rng
+        );
     }
 
     /**
@@ -160,7 +289,175 @@ public final class GameSession {
     public static GameSession createDemoSession(RandomGenerator rng) {
         CoreContentCatalog catalog = new CoreContentCatalog();
         DemoWorldSetup setup = DemoScenarioFactory.buildDemo(catalog);
-        return new GameSession(catalog, setup.map(), setup.world(), setup.playerId(), rng);
+        return new GameSession(catalog, setup.map(), setup.world(), setup.playerId(), CharacterClassId.PALADIN, true, rng);
+    }
+
+    public CharacterClassId playerClassId() {
+        return playerClassId;
+    }
+
+    public int currentCampaignLevel() {
+        return currentCampaignLevel;
+    }
+
+    public int totalCampaignLevels() {
+        return totalCampaignLevels;
+    }
+
+    public int collectedGlyphs() {
+        return collectedGlyphs;
+    }
+
+    public int requiredGlyphs() {
+        return requiredGlyphs;
+    }
+
+    public boolean isCampaignCompleted() {
+        return campaignCompleted;
+    }
+
+    public boolean isHerebosHallActive() {
+        return herebosHallActive;
+    }
+
+    public double classAbilityCooldownRemaining() {
+        return classAbilityCooldownRemaining;
+    }
+
+    /**
+     * Advances the active campaign session to {@code targetLevel} (1..5), carrying over the player's
+     * health, stats, survival progress, equipped gear, inventory, and narrative flags.
+     */
+    public void advanceToLevel(int targetLevel) {
+        int clamped = Math.max(1, Math.min(totalCampaignLevels, targetLevel));
+        int prevLevel = this.currentCampaignLevel;
+
+        CarriedPlayerState carried = new CarriedPlayerState(
+                world.requireComponent(playerId, HealthComponent.class),
+                world.requireComponent(playerId, CombatStatsComponent.class),
+                world.requireComponent(playerId, SurvivalStatsComponent.class),
+                world.requireComponent(playerId, InventoryComponent.class),
+                world.requireComponent(playerId, EquipmentComponent.class),
+                world.requireComponent(playerId, ActiveDialogueComponent.class)
+        );
+        // Restore partial stamina and clear directional grace upon arriving at a new level
+        carried.survival().restoreStamina(35);
+
+        LevelSetup nextSetup = CampaignLevelFactory.buildLevel(catalog, playerClassId, clamped, carried);
+        this.map = nextSetup.map();
+        this.world = nextSetup.world();
+        this.playerId = nextSetup.playerId();
+        this.currentCampaignLevel = nextSetup.levelNumber();
+        this.currentLevelTitle = nextSetup.levelTitle();
+        this.requiredGlyphs = nextSetup.requiredGlyphs();
+        this.collectedGlyphs = 0;
+        this.herebosHallActive = false;
+        this.herebosExitSpawned = false;
+        this.herebosExitEntityId = null;
+        this.herebosExitTouchGraceSeconds = 0.0;
+        this.pendingHerebosEncounter = false;
+        this.pendingLevelRestart = false;
+        this.playerDirectionalGraceSeconds = 0.0;
+        this.herebosBossController.reset(this.map, this.world, this.playerId);
+        this.immutableTileViews = buildTileViews(this.map);
+        this.levelEntryCheckpoint = captureLevelCheckpoint();
+
+        eventBus.publish(new LevelTransitionedEvent(prevLevel, this.currentCampaignLevel, this.currentLevelTitle, false));
+        this.cachedSnapshot = buildSnapshot();
+    }
+
+    /**
+     * Transitions the session from Level 5 into the Golden Treasure Hall confrontation
+     * against Herebos Fiel, emitting {@link HerebosEncounterTriggeredEvent} for the cutscene.
+     */
+    public void enterHerebosTreasureHall() {
+        CarriedPlayerState carried = new CarriedPlayerState(
+                world.requireComponent(playerId, HealthComponent.class),
+                world.requireComponent(playerId, CombatStatsComponent.class),
+                world.requireComponent(playerId, SurvivalStatsComponent.class),
+                world.requireComponent(playerId, InventoryComponent.class),
+                world.requireComponent(playerId, EquipmentComponent.class),
+                world.requireComponent(playerId, ActiveDialogueComponent.class)
+        );
+        carried.survival().restoreStamina(45);
+
+        LevelSetup hallSetup = CampaignLevelFactory.buildHerebosTreasureHall(catalog, playerClassId, carried);
+        this.map = hallSetup.map();
+        this.world = hallSetup.world();
+        this.playerId = hallSetup.playerId();
+        this.currentCampaignLevel = hallSetup.levelNumber();
+        this.currentLevelTitle = hallSetup.levelTitle();
+        this.requiredGlyphs = 0;
+        this.collectedGlyphs = 0;
+        this.herebosHallActive = true;
+        this.herebosExitSpawned = false;
+        this.herebosExitEntityId = null;
+        this.herebosExitTouchGraceSeconds = 0.0;
+        this.campaignCompleted = false;
+        this.pendingTargetLevel = 0;
+        this.pendingHerebosEncounter = false;
+        this.pendingLevelRestart = false;
+        this.playerDirectionalGraceSeconds = 0.0;
+        this.herebosBossController.reset(this.map, this.world, this.playerId);
+        this.immutableTileViews = buildTileViews(this.map);
+        this.levelEntryCheckpoint = captureLevelCheckpoint();
+
+        eventBus.publish(new HerebosEncounterTriggeredEvent(playerClassId));
+        this.cachedSnapshot = buildSnapshot();
+    }
+
+    /**
+     * Restarts the current level from its entry checkpoint when the player dies,
+     * restoring full health and vigor, purging corruption, and resetting level entities.
+     */
+    public void restartCurrentLevel() {
+        CarriedPlayerState restored = restoreFromCheckpoint(levelEntryCheckpoint);
+        if (classicDemoMode) {
+            DemoWorldSetup demoSetup = DemoScenarioFactory.buildDemo(catalog);
+            this.map = demoSetup.map();
+            this.world = demoSetup.world();
+            this.playerId = demoSetup.playerId();
+            applyRestoredStateToPlayer(this.world, this.playerId, restored);
+        } else if (herebosHallActive) {
+            LevelSetup hallSetup = CampaignLevelFactory.buildHerebosTreasureHall(
+                    catalog, playerClassId, restored);
+            this.map = hallSetup.map();
+            this.world = hallSetup.world();
+            this.playerId = hallSetup.playerId();
+            this.currentCampaignLevel = hallSetup.levelNumber();
+            this.currentLevelTitle = hallSetup.levelTitle();
+            this.requiredGlyphs = 0;
+        } else {
+            LevelSetup levelSetup = CampaignLevelFactory.buildLevel(
+                    catalog, playerClassId, currentCampaignLevel, restored);
+            this.map = levelSetup.map();
+            this.world = levelSetup.world();
+            this.playerId = levelSetup.playerId();
+            this.currentCampaignLevel = levelSetup.levelNumber();
+            this.currentLevelTitle = levelSetup.levelTitle();
+            this.requiredGlyphs = levelSetup.requiredGlyphs();
+        }
+
+        this.collectedGlyphs = 0;
+        this.campaignCompleted = false;
+        this.herebosExitSpawned = false;
+        this.herebosExitEntityId = null;
+        this.herebosExitTouchGraceSeconds = 0.0;
+        this.pendingTargetLevel = 0;
+        this.pendingHerebosEncounter = false;
+        this.pendingLevelRestart = false;
+        this.playerDirectionalGraceSeconds = 0.0;
+        this.classAbilityCooldownRemaining = 0.0;
+        this.staminaRegenAccumulator = 0.0;
+        this.criticalCorruptionDotAccumulator = 0.0;
+        this.herebosBossController.reset(this.map, this.world, this.playerId);
+        this.immutableTileViews = buildTileViews(this.map);
+
+        eventBus.publish(new LevelRestartedEvent(this.currentCampaignLevel, this.currentLevelTitle));
+        eventBus.publish(new WorldInteractionNoticeEvent(
+                this.playerId.value(),
+                "☠ Has caído — Reiniciando " + this.currentLevelTitle));
+        this.cachedSnapshot = buildSnapshot();
     }
 
     public void submit(GameCommand command) {
@@ -175,6 +472,10 @@ public final class GameSession {
         double clampedDt = Math.min(deltaSeconds, 0.25);
         tickNumber++;
 
+        if (classAbilityCooldownRemaining > 0.0 && clampedDt > 0.0) {
+            classAbilityCooldownRemaining = Math.max(0.0, classAbilityCooldownRemaining - clampedDt);
+        }
+
         commandQueue.processAll();
 
         SystemContext ctx = new SystemContext(world, commandQueue, eventBus, tickNumber);
@@ -182,7 +483,21 @@ public final class GameSession {
             system.update(ctx, clampedDt);
         }
 
-        cachedSnapshot = buildSnapshot();
+        if (pendingLevelRestart) {
+            pendingLevelRestart = false;
+            pendingTargetLevel = 0;
+            pendingHerebosEncounter = false;
+            restartCurrentLevel();
+        } else if (pendingHerebosEncounter) {
+            pendingHerebosEncounter = false;
+            enterHerebosTreasureHall();
+        } else if (pendingTargetLevel > 0) {
+            int dest = pendingTargetLevel;
+            pendingTargetLevel = 0;
+            advanceToLevel(dest);
+        } else {
+            cachedSnapshot = buildSnapshot();
+        }
     }
 
     public WorldSnapshot snapshot() {
@@ -193,12 +508,224 @@ public final class GameSession {
         return eventBus.drainOutbound();
     }
 
+    /**
+     * Checks whether {@code saveFile} exists and contains an active, unfinished WhatRemain session.
+     * Completed sessions cannot be continued; the player must start a new game.
+     */
+    public static boolean hasSavedSession(Path saveFile) {
+        if (saveFile == null || !Files.isRegularFile(saveFile)) {
+            return false;
+        }
+        Properties props = new Properties();
+        try (Reader reader = Files.newBufferedReader(saveFile, StandardCharsets.UTF_8)) {
+            props.load(reader);
+            if (!SAVE_FORMAT_VERSION.equals(props.getProperty("whatremain.format"))) {
+                return false;
+            }
+            if (Boolean.parseBoolean(props.getProperty("session.campaignCompleted", "false"))) {
+                return false;
+            }
+            String classIdRaw = props.getProperty("player.classId");
+            if (classIdRaw == null) {
+                return false;
+            }
+            CharacterClassId.valueOf(classIdRaw.trim());
+            return true;
+        } catch (IOException | IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    /**
+     * Deletes {@code saveFile} when a run ends so the Main Menu disables {@code Continuar}
+     * and only allows starting a new game.
+     */
+    public static void clearSavedSession(Path saveFile) {
+        if (saveFile == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(saveFile);
+        } catch (IOException ignored) {
+            // Ignore filesystem deletion failure; campaignCompleted check also blocks resuming
+        }
+    }
+
+    /**
+     * Saves player class, world coordinates, health, stamina, corruption, level, XP, equipment,
+     * inventory slots, and narrative flags to a pure-Java UTF-8 {@code .properties} file.
+     */
+    public void saveToFile(Path saveFile) {
+        Objects.requireNonNull(saveFile, "saveFile");
+        TransformComponent tx = world.requireComponent(playerId, TransformComponent.class);
+        HealthComponent health = world.requireComponent(playerId, HealthComponent.class);
+        CombatStatsComponent combatStats = world.requireComponent(playerId, CombatStatsComponent.class);
+        SurvivalStatsComponent survival = world.requireComponent(playerId, SurvivalStatsComponent.class);
+        InventoryComponent inv = world.requireComponent(playerId, InventoryComponent.class);
+        EquipmentComponent eq = world.requireComponent(playerId, EquipmentComponent.class);
+        ActiveDialogueComponent dlg = world.requireComponent(playerId, ActiveDialogueComponent.class);
+
+        Properties props = new Properties();
+        props.setProperty("whatremain.format", SAVE_FORMAT_VERSION);
+        props.setProperty("session.classicDemo", Boolean.toString(classicDemoMode));
+        props.setProperty("session.campaignLevel", Integer.toString(currentCampaignLevel));
+        props.setProperty("session.herebosHall", Boolean.toString(herebosHallActive));
+        props.setProperty("session.collectedGlyphs", Integer.toString(collectedGlyphs));
+        props.setProperty("session.campaignCompleted", Boolean.toString(campaignCompleted));
+        props.setProperty("session.tickNumber", Long.toString(tickNumber));
+        props.setProperty("player.classId", playerClassId.name());
+        props.setProperty("player.worldX", Double.toString(tx.position().x()));
+        props.setProperty("player.worldY", Double.toString(tx.position().y()));
+        props.setProperty("player.worldZ", Double.toString(tx.position().z()));
+        props.setProperty("player.facing", tx.facing().name());
+        props.setProperty("player.hp", Integer.toString(health.hp()));
+        props.setProperty("player.maxHp", Integer.toString(health.maxHp()));
+        props.setProperty("player.baseAttack", Integer.toString(combatStats.baseAttackDamage()));
+        props.setProperty("player.stamina", Integer.toString(survival.stamina()));
+        props.setProperty("player.corruption", Integer.toString(survival.corruption()));
+        props.setProperty("player.level", Integer.toString(survival.level()));
+        props.setProperty("player.xp", Integer.toString(survival.xp()));
+
+        List<String> slotTokens = new ArrayList<>();
+        List<Optional<ItemStack>> slots = inv.allSlots();
+        for (int i = 0; i < slots.size(); i++) {
+            Optional<ItemStack> s = slots.get(i);
+            if (s.isPresent()) {
+                slotTokens.add(i + ":" + s.get().item().id() + ":" + s.get().quantity());
+            }
+        }
+        props.setProperty("player.inventory", String.join(";", slotTokens));
+
+        List<String> equippedTokens = new ArrayList<>();
+        for (Map.Entry<EquipmentSlot, ItemDefinition> entry : eq.allEquipped().entrySet()) {
+            equippedTokens.add(entry.getKey().name() + ":" + entry.getValue().id());
+        }
+        props.setProperty("player.equipped", String.join(";", equippedTokens));
+        props.setProperty("player.flags", String.join(",", dlg.flags()));
+
+        try {
+            Path parent = saveFile.toAbsolutePath().getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            try (Writer writer = Files.newBufferedWriter(saveFile, StandardCharsets.UTF_8)) {
+                props.store(writer, "WhatRemain Saved Game Session");
+            }
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed to write save file: " + saveFile, ex);
+        }
+    }
+
+    /**
+     * Loads a saved session from {@code saveFile}, returning {@link Optional#empty()} if missing or invalid.
+     */
+    public static Optional<GameSession> loadFromFile(Path saveFile) {
+        if (!hasSavedSession(saveFile)) {
+            return Optional.empty();
+        }
+        Properties props = new Properties();
+        try (Reader reader = Files.newBufferedReader(saveFile, StandardCharsets.UTF_8)) {
+            props.load(reader);
+
+            CharacterClassId classId = CharacterClassId.valueOf(props.getProperty("player.classId").trim());
+            boolean demoMode = Boolean.parseBoolean(props.getProperty("session.classicDemo", "false"));
+            int savedCampaignLevel = Integer.parseInt(props.getProperty("session.campaignLevel", "1"));
+            boolean savedHerebosHall = Boolean.parseBoolean(props.getProperty("session.herebosHall", "false"));
+            GameSession session = demoMode
+                    ? createDemoSession(new Random(42L))
+                    : createNewSession(classId, savedCampaignLevel, new Random(42L));
+            if (!demoMode && savedHerebosHall) {
+                session.enterHerebosTreasureHall();
+                session.drainEvents();
+            }
+
+            session.tickNumber = Long.parseLong(props.getProperty("session.tickNumber", "0"));
+            session.collectedGlyphs = Integer.parseInt(props.getProperty("session.collectedGlyphs", "0"));
+            session.campaignCompleted = Boolean.parseBoolean(props.getProperty("session.campaignCompleted", "false"));
+
+            double wx = Double.parseDouble(props.getProperty("player.worldX"));
+            double wy = Double.parseDouble(props.getProperty("player.worldY"));
+            double wz = Double.parseDouble(props.getProperty("player.worldZ"));
+            CompassDirection facing = CompassDirection.valueOf(props.getProperty("player.facing", "SE"));
+            TransformComponent tx = session.world.requireComponent(session.playerId, TransformComponent.class);
+            tx.setPosition(new WorldPos(wx, wy, wz));
+            tx.setFacing(facing);
+
+            int hp = Integer.parseInt(props.getProperty("player.hp"));
+            int maxHp = Integer.parseInt(props.getProperty("player.maxHp"));
+            session.world.addComponent(session.playerId, new HealthComponent(hp, maxHp, 0));
+
+            String baseAttackStr = props.getProperty("player.baseAttack");
+            if (baseAttackStr != null) {
+                session.world.requireComponent(session.playerId, CombatStatsComponent.class)
+                        .setBaseAttackDamage(Integer.parseInt(baseAttackStr));
+            }
+
+            int stamina = Integer.parseInt(props.getProperty("player.stamina"));
+            int corruption = Integer.parseInt(props.getProperty("player.corruption"));
+            int level = Integer.parseInt(props.getProperty("player.level"));
+            int xp = Integer.parseInt(props.getProperty("player.xp"));
+            SurvivalStatsComponent survival = session.world.requireComponent(session.playerId, SurvivalStatsComponent.class);
+            survival.restoreSavedState(stamina, corruption, level, xp);
+
+            InventoryComponent oldInv = session.world.requireComponent(session.playerId, InventoryComponent.class);
+            InventoryComponent restoredInv = new InventoryComponent(oldInv.capacitySlots(), oldInv.maxCarryWeight());
+            String invRaw = props.getProperty("player.inventory", "");
+            if (!invRaw.isBlank()) {
+                for (String token : invRaw.split(";")) {
+                    String[] parts = token.split(":");
+                    if (parts.length == 3) {
+                        String itemId = parts[1];
+                        int qty = Integer.parseInt(parts[2]);
+                        session.catalog.items().find(itemId)
+                                .ifPresent(itemDef -> restoredInv.addItem(itemDef, qty));
+                    }
+                }
+            }
+            session.world.addComponent(session.playerId, restoredInv);
+
+            EquipmentComponent restoredEq = new EquipmentComponent();
+            String eqRaw = props.getProperty("player.equipped", "");
+            if (!eqRaw.isBlank()) {
+                for (String token : eqRaw.split(";")) {
+                    String[] parts = token.split(":");
+                    if (parts.length == 2) {
+                        session.catalog.items().find(parts[1]).ifPresent(itemDef -> {
+                            if (itemDef.equipSlot().isPresent()) {
+                                restoredEq.equip(itemDef);
+                            }
+                        });
+                    }
+                }
+            }
+            session.world.addComponent(session.playerId, restoredEq);
+
+            ActiveDialogueComponent dlg = session.world.requireComponent(session.playerId, ActiveDialogueComponent.class);
+            String flagsRaw = props.getProperty("player.flags", "");
+            if (!flagsRaw.isBlank()) {
+                for (String flag : flagsRaw.split(",")) {
+                    if (!flag.isBlank()) {
+                        dlg.addFlag(flag.trim());
+                    }
+                }
+            }
+
+            session.herebosBossController.reset(session.map, session.world, session.playerId);
+            session.levelEntryCheckpoint = session.captureLevelCheckpoint();
+            session.cachedSnapshot = session.buildSnapshot();
+            return Optional.of(session);
+        } catch (IOException | RuntimeException ex) {
+            return Optional.empty();
+        }
+    }
+
     private void registerCommandHandlers() {
         commandQueue.registerHandler(MovePlayerToCommand.class, this::handleMovePlayerTo);
         commandQueue.registerHandler(MovePlayerDirectionCommand.class, this::handleMovePlayerDirection);
         commandQueue.registerHandler(AttackTargetCommand.class, this::handleAttackTarget);
         commandQueue.registerHandler(InteractWithEntityCommand.class, this::handleInteractWithEntity);
         commandQueue.registerHandler(UseInventorySlotCommand.class, this::handleUseInventorySlot);
+        commandQueue.registerHandler(UseClassAbilityCommand.class, this::handleUseClassAbility);
         commandQueue.registerHandler(ChooseDialogueOptionCommand.class, this::handleChooseDialogueOption);
     }
 
@@ -212,8 +739,12 @@ public final class GameSession {
         if (!isPlayerAlive()) {
             return;
         }
-        TransformComponent transform = world.requireComponent(playerId, TransformComponent.class);
         NavigationComponent nav = world.requireComponent(playerId, NavigationComponent.class);
+        if (herebosBossController.isPlayerBuried()) {
+            nav.stop();
+            return;
+        }
+        TransformComponent transform = world.requireComponent(playerId, TransformComponent.class);
         CombatActionComponent action = world.requireComponent(playerId, CombatActionComponent.class);
         action.clearTargets();
         playerDirectionalGraceSeconds = 0.0;
@@ -238,6 +769,11 @@ public final class GameSession {
             return;
         }
         NavigationComponent nav = world.requireComponent(playerId, NavigationComponent.class);
+        if (herebosBossController.isPlayerBuried()) {
+            nav.stop();
+            playerDirectionalGraceSeconds = 0.0;
+            return;
+        }
         CombatActionComponent action = world.requireComponent(playerId, CombatActionComponent.class);
         action.clearTargets();
         nav.setDirectionalInput(cmd.dx(), cmd.dy());
@@ -289,7 +825,10 @@ public final class GameSession {
         }
         boolean isLoot = world.hasComponent(targetId, LootContainerComponent.class);
         boolean isSpeaker = world.hasComponent(targetId, DialogueSpeakerComponent.class);
-        if (!isLoot && !isSpeaker) {
+        boolean isShrine = world.hasComponent(targetId, InteractiveShrineComponent.class);
+        boolean isGlyph = world.hasComponent(targetId, CollectibleGlyphComponent.class);
+        boolean isPortal = world.hasComponent(targetId, LevelPortalComponent.class);
+        if (!isLoot && !isSpeaker && !isShrine && !isGlyph && !isPortal) {
             return;
         }
 
@@ -324,14 +863,31 @@ public final class GameSession {
         if (!item.isUsable()) {
             return;
         }
+        if (!canPlayerUseOrEquip(item)) {
+            eventBus.publish(new ItemUseRejectedEvent(
+                    playerId,
+                    item.id(),
+                    "Solo objetos compatibles con " + playerClassLabel() + " (" + item.displayName() + ")"));
+            return;
+        }
 
         HealthComponent health = world.requireComponent(playerId, HealthComponent.class);
         SurvivalStatsComponent survival = world.requireComponent(playerId, SurvivalStatsComponent.class);
         EquipmentComponent equipment = world.requireComponent(playerId, EquipmentComponent.class);
+        ItemEffect fx = item.effect();
 
         if (item.category() == ItemCategory.CONSUMABLE) {
+            if (fx.staminaCost() > 0 && survival.stamina() < fx.staminaCost()) {
+                eventBus.publish(new ItemUseRejectedEvent(
+                        playerId,
+                        item.id(),
+                        "Vigor insuficiente (" + fx.staminaCost() + " requerido para " + item.displayName() + ")"));
+                return;
+            }
             inv.removeOneFromSlot(cmd.slotIndex());
-            ItemEffect fx = item.effect();
+            if (fx.staminaCost() > 0) {
+                survival.consumeStamina(fx.staminaCost());
+            }
             health.heal(fx.healHp());
             survival.restoreStamina(fx.restoreStamina());
             if (fx.purgeCorruption() > 0) {
@@ -341,13 +897,214 @@ public final class GameSession {
                     eventBus.publish(new CorruptionChangedEvent(playerId, prev, survival.corruption()));
                 }
             }
+            if (fx.areaArcaneDamage() > 0 && fx.areaRadius() > 0.0) {
+                TransformComponent playerTx = world.requireComponent(playerId, TransformComponent.class);
+                DamageType dmgType = item.isMagical() ? DamageType.ARCANE_BLIGHT : DamageType.PHYSICAL;
+                int bonusAtk = equipment.totalBonusAttack() / 2;
+                for (EntityId enemyId : findLivingEnemiesWithin(playerTx.position(), fx.areaRadius())) {
+                    applyAbilityStrikeToEnemy(
+                            enemyId,
+                            new DamagePacket(playerId, dmgType, fx.areaArcaneDamage() + bonusAtk, 1, 0.25, 1.55)
+                    );
+                }
+            }
             eventBus.publish(new ItemUsedEvent(playerId, item.id(), fx));
         } else if (item.equipSlot().isPresent()) {
             inv.removeOneFromSlot(cmd.slotIndex());
             Optional<ItemDefinition> previous = equipment.equip(item);
             previous.ifPresent(prevItem -> inv.addItem(prevItem, 1));
-            eventBus.publish(new ItemUsedEvent(playerId, item.id(), item.effect()));
+            eventBus.publish(new ItemUsedEvent(playerId, item.id(), fx));
         }
+    }
+
+    private boolean canPlayerUseOrEquip(ItemDefinition item) {
+        if (!item.isUsable()) {
+            return false;
+        }
+        if (classicDemoMode) {
+            return item.allowedClassTags().isEmpty()
+                    || item.allowedClassTags().contains(playerClassId.name());
+        }
+        boolean requiresMagicalOnly = (playerClassId == CharacterClassId.MAGE);
+        return item.isUsableByClass(playerClassId.name(), requiresMagicalOnly);
+    }
+
+    private String playerClassLabel() {
+        return classicDemoMode
+                ? "Errante del Yermo"
+                : CharacterClassCatalog.specificationFor(playerClassId).view().displayName();
+    }
+
+    private void handleUseClassAbility(UseClassAbilityCommand cmd) {
+        if (!isPlayerAlive() || classAbilityCooldownRemaining > 1e-6) {
+            return;
+        }
+        StartingSkillView skill = CharacterClassCatalog.specificationFor(playerClassId).view().startingSkill();
+        SurvivalStatsComponent survival = world.requireComponent(playerId, SurvivalStatsComponent.class);
+        if (survival.stamina() < skill.staminaCost()) {
+            return;
+        }
+
+        survival.consumeStamina(skill.staminaCost());
+        classAbilityCooldownRemaining = skill.cooldownSeconds();
+
+        TransformComponent playerTx = world.requireComponent(playerId, TransformComponent.class);
+        CombatActionComponent playerAction = world.requireComponent(playerId, CombatActionComponent.class);
+        NavigationComponent playerNav = world.requireComponent(playerId, NavigationComponent.class);
+        HealthComponent playerHealth = world.requireComponent(playerId, HealthComponent.class);
+        int equipBonusAtk = world.getComponent(playerId, EquipmentComponent.class)
+                .map(EquipmentComponent::totalBonusAttack)
+                .orElse(0);
+
+        playerNav.stop();
+        playerAction.setPosture(CombatPosture.ATTACKING, 0.35);
+        eventBus.publish(new ClassAbilityUsedEvent(playerId.value(), playerClassId, skill.skillId(), skill.name()));
+
+        switch (playerClassId) {
+            case MAGE -> {
+                // Nova de Ceniza Arcana: AoE arcane explosion hitting all living enemies within 4.5 tiles
+                for (EntityId enemyId : findLivingEnemiesWithin(playerTx.position(), 4.50)) {
+                    applyAbilityStrikeToEnemy(
+                            enemyId,
+                            new DamagePacket(playerId, DamageType.ARCANE_BLIGHT, 34 + equipBonusAtk, 0, 0.30, 1.65)
+                    );
+                }
+            }
+            case PALADIN -> {
+                // Égida Consagrada: self-heal + corruption purge + close-quarters sanctified shockwave
+                playerHealth.heal(28);
+                int prevCorr = survival.corruption();
+                if (survival.purgeCorruption(25) > 0) {
+                    eventBus.publish(new CorruptionChangedEvent(playerId, prevCorr, survival.corruption()));
+                }
+                for (EntityId enemyId : findLivingEnemiesWithin(playerTx.position(), 2.60)) {
+                    applyAbilityStrikeToEnemy(
+                            enemyId,
+                            new DamagePacket(playerId, DamageType.PHYSICAL, 26 + equipBonusAtk, 3, 0.25, 1.50)
+                    );
+                }
+            }
+            case ROGUE -> {
+                // Paso Sombrío: shadow-step adjacent to nearest living enemy within 5.5 tiles + guaranteed crit strike
+                List<EntityId> nearby = findLivingEnemiesWithin(playerTx.position(), 5.50);
+                if (!nearby.isEmpty()) {
+                    EntityId targetId = nearby.getFirst();
+                    TransformComponent targetTx = world.requireComponent(targetId, TransformComponent.class);
+                    GridCoord targetGrid = targetTx.position().toGridCoord();
+                    Set<GridCoord> blocked = collectBlockedTilesExcluding(playerId, null);
+
+                    Optional<GridCoord> landing = targetGrid.neighbors8().stream()
+                            .filter(c -> c.equals(playerTx.position().toGridCoord())
+                                    || (map.isWalkable(c) && !blocked.contains(c)))
+                            .min(Comparator.comparingDouble(c -> c.euclideanDistance(playerTx.position().toGridCoord())));
+
+                    landing.ifPresent(destTile -> {
+                        if (!herebosBossController.isPlayerBuried()) {
+                            WorldPos oldPos = playerTx.position();
+                            WorldPos newPos = destTile.toCenterWorldPos(map.tileAt(destTile).elevation());
+                            if (oldPos.distanceTo3D(newPos) > 1e-5) {
+                                playerTx.setPosition(newPos);
+                                eventBus.publish(new EntityMovedEvent(playerId, oldPos, newPos));
+                            }
+                        }
+                    });
+
+                    playerTx.setFacing(CompassDirection.fromDelta(
+                            targetTx.position().x() - playerTx.position().x(),
+                            targetTx.position().y() - playerTx.position().y()
+                    ));
+                    applyAbilityStrikeToEnemy(
+                            targetId,
+                            new DamagePacket(playerId, DamageType.PHYSICAL, 28 + equipBonusAtk, 5, 1.0, 2.0)
+                    );
+                } else {
+                    // Tactical forward shadow dash when cast out of combat
+                    CompassDirection dir = playerTx.facing();
+                    GridCoord candidate = new GridCoord(
+                            playerTx.position().toGridCoord().col() + dir.dCol() * 2,
+                            playerTx.position().toGridCoord().row() + dir.dRow() * 2
+                    );
+                    Set<GridCoord> blocked = collectBlockedTilesExcluding(playerId, null);
+                    if (!herebosBossController.isPlayerBuried() && map.isWalkable(candidate) && !blocked.contains(candidate)) {
+                        WorldPos oldPos = playerTx.position();
+                        WorldPos newPos = candidate.toCenterWorldPos(map.tileAt(candidate).elevation());
+                        playerTx.setPosition(newPos);
+                        eventBus.publish(new EntityMovedEvent(playerId, oldPos, newPos));
+                    }
+                }
+            }
+        }
+    }
+
+    private List<EntityId> findLivingEnemiesWithin(WorldPos origin, double radius) {
+        List<EntityId> matches = new ArrayList<>();
+        for (EntityId id : world.entitiesWith(IdentityComponent.class, TransformComponent.class, HealthComponent.class)) {
+            IdentityComponent identity = world.requireComponent(id, IdentityComponent.class);
+            if (identity.role() != LogicalRole.ENEMY) {
+                continue;
+            }
+            HealthComponent health = world.requireComponent(id, HealthComponent.class);
+            if (!health.alive()) {
+                continue;
+            }
+            TransformComponent tx = world.requireComponent(id, TransformComponent.class);
+            if (origin.distanceTo2D(tx.position()) <= radius) {
+                matches.add(id);
+            }
+        }
+        matches.sort(Comparator.comparingDouble(
+                id -> origin.distanceTo2D(world.requireComponent(id, TransformComponent.class).position())));
+        return matches;
+    }
+
+    private void applyAbilityStrikeToEnemy(EntityId defenderId, DamagePacket packet) {
+        HealthComponent defenderHealth = world.requireComponent(defenderId, HealthComponent.class);
+        if (!defenderHealth.alive()) {
+            return;
+        }
+        ResistanceProfile defenderRes = world.getComponent(defenderId, CombatStatsComponent.class)
+                .map(CombatStatsComponent::resistances)
+                .orElse(ResistanceProfile.none());
+        DamageResolution res = combatResolver.resolveAndApply(packet, defenderRes, defenderHealth);
+        eventBus.publish(new AttackExecutedEvent(playerId, defenderId, res, defenderHealth.hp()));
+
+        if (res.lethal()) {
+            onEntityDefeated(defenderId, playerId, defenderHealth.xpReward());
+        }
+    }
+
+    private void onEntityDefeated(EntityId defenderId, EntityId killerId, int xpReward) {
+        world.getComponent(defenderId, NavigationComponent.class).ifPresent(NavigationComponent::stop);
+        world.getComponent(defenderId, CombatActionComponent.class).ifPresent(act -> {
+            act.clearTargets();
+            act.setPosture(CombatPosture.DEAD, 0.0);
+        });
+        eventBus.publish(new EntityDiedEvent(defenderId, killerId, xpReward));
+
+        if (defenderId.equals(playerId)) {
+            pendingLevelRestart = true;
+            pendingTargetLevel = 0;
+            pendingHerebosEncounter = false;
+            return;
+        }
+        if (killerId.equals(playerId) && xpReward > 0) {
+            grantPlayerXp(xpReward);
+        }
+
+        world.getComponent(defenderId, IdentityComponent.class).ifPresent(identity -> {
+            if (CampaignLevelFactory.HEREBOS_ARCHETYPE_ID.equals(identity.archetypeId()) && !herebosExitSpawned) {
+                herebosExitSpawned = true;
+                herebosExitEntityId = CampaignLevelFactory.spawnHerebosCenterExit(world, map);
+                TransformComponent pTx = world.requireComponent(playerId, TransformComponent.class);
+                TransformComponent exTx = world.requireComponent(herebosExitEntityId, TransformComponent.class);
+                herebosExitTouchGraceSeconds = pTx.position().distanceTo2D(exTx.position()) <= 1.05 ? 0.85 : 0.0;
+                HerebosFinalWordsEvent finalWords = HerebosFinalWordsEvent.forClass(playerClassId);
+                eventBus.publish(finalWords);
+                eventBus.publish(new WorldInteractionNoticeEvent(
+                        playerId.value(),
+                        "✦ ¡Herebos Fiel ha caído! Toca el Portal de Salida en el centro del salón"));
+            }
+        });
     }
 
     private void handleChooseDialogueOption(ChooseDialogueOptionCommand cmd) {
@@ -429,6 +1186,9 @@ public final class GameSession {
                 CombatStatsComponent.class,
                 CombatActionComponent.class
         )) {
+            if (herebosBossController.controlsEntity(enemyId)) {
+                continue;
+            }
             HealthComponent health = world.requireComponent(enemyId, HealthComponent.class);
             if (!health.alive()) {
                 continue;
@@ -449,6 +1209,10 @@ public final class GameSession {
             }
 
             double distToPlayer = tx.position().distanceTo2D(playerTx.position());
+            // Spatial AI sleep optimization on large maps: distant idle enemies skip LoS & A*
+            if (ai.state() == AiState.IDLE && distToPlayer > AI_SLEEP_RADIUS) {
+                continue;
+            }
             double distFromHome = tx.position().toGridCoord().euclideanDistance(ai.homeTile());
 
             if (distFromHome > ai.leashRange()) {
@@ -484,6 +1248,12 @@ public final class GameSession {
                 action.clearTargets();
                 nav.stop();
             }
+        }
+    }
+
+    private void updateHerebosBossSystem(SystemContext ctx, double dt) {
+        if (herebosBossController.update(dt, id -> collectBlockedTilesExcluding(id, null))) {
+            this.immutableTileViews = buildTileViews(this.map);
         }
     }
 
@@ -621,11 +1391,16 @@ public final class GameSession {
     }
 
     private double effectiveMoveSpeed(EntityId entityId, double baseSpeed) {
+        double mult = herebosBossController.effectiveMoveSpeedMultiplier(entityId);
+        if (mult <= 0.0) {
+            return 0.0;
+        }
+        double adjusted = baseSpeed * mult;
         if (!entityId.equals(playerId)) {
-            return baseSpeed;
+            return adjusted;
         }
         InventoryComponent inv = world.requireComponent(playerId, InventoryComponent.class);
-        return inv.isEncumbered() ? baseSpeed * 0.55 : baseSpeed;
+        return inv.isEncumbered() ? adjusted * 0.55 : adjusted;
     }
 
     private void updateCombatAndInteractionSystem(SystemContext ctx, double dt) {
@@ -634,6 +1409,23 @@ public final class GameSession {
         }
         for (EntityId entityId : world.entitiesWith(CombatActionComponent.class)) {
             world.requireComponent(entityId, CombatActionComponent.class).tickTimer(dt);
+        }
+
+        if (herebosExitTouchGraceSeconds > 0.0) {
+            herebosExitTouchGraceSeconds = Math.max(0.0, herebosExitTouchGraceSeconds - dt);
+        }
+        if (herebosHallActive
+                && herebosExitSpawned
+                && !campaignCompleted
+                && isPlayerAlive()
+                && herebosExitTouchGraceSeconds <= 1e-6
+                && herebosExitEntityId != null
+                && world.exists(herebosExitEntityId)) {
+            TransformComponent playerTx = world.requireComponent(playerId, TransformComponent.class);
+            TransformComponent exitTx = world.requireComponent(herebosExitEntityId, TransformComponent.class);
+            if (playerTx.position().distanceTo2D(exitTx.position()) <= 1.05) {
+                completeRunViaHerebosExit();
+            }
         }
 
         // Resolve queued interactions (player -> loot/NPC)
@@ -647,7 +1439,7 @@ public final class GameSession {
                 TransformComponent targetTx = world.requireComponent(targetId, TransformComponent.class);
                 if (playerTx.position().distanceTo2D(targetTx.position()) <= INTERACTION_RANGE) {
                     executePlayerInteraction(targetId, playerTx, targetTx, playerAction);
-                } else {
+                } else if (!herebosBossController.isPlayerBuried()) {
                     NavigationComponent nav = world.requireComponent(playerId, NavigationComponent.class);
                     if (!nav.hasActiveMovement()) {
                         pathNextToEntity(playerId, targetId);
@@ -696,7 +1488,7 @@ public final class GameSession {
                 if (attackerStats.isReadyToAttack()) {
                     performAttack(attackerId, targetId, attackerStats, action, defenderHealthOpt.get());
                 }
-            } else if (attackerId.equals(playerId)) {
+            } else if (attackerId.equals(playerId) && !herebosBossController.isPlayerBuried()) {
                 NavigationComponent nav = world.requireComponent(playerId, NavigationComponent.class);
                 if (!nav.hasActiveMovement()) {
                     pathNextToEntity(playerId, targetId);
@@ -746,6 +1538,111 @@ public final class GameSession {
             active.startConversation(targetId, speaker.speakerName(), tree);
             eventBus.publish(new DialogueStartedEvent(playerId, targetId, tree.id(), tree.rootNodeId()));
         });
+
+        world.getComponent(targetId, InteractiveShrineComponent.class).ifPresent(shrine -> {
+            if (shrine.consumed()) {
+                return;
+            }
+            shrine.markConsumed();
+            HealthComponent health = world.requireComponent(playerId, HealthComponent.class);
+            CombatStatsComponent stats = world.requireComponent(playerId, CombatStatsComponent.class);
+            SurvivalStatsComponent survival = world.requireComponent(playerId, SurvivalStatsComponent.class);
+
+            switch (shrine.blessingKind()) {
+                case VITALITY -> {
+                    health.increaseMaxHp(shrine.magnitude());
+                    health.heal(health.maxHp());
+                    eventBus.publish(new WorldInteractionNoticeEvent(
+                            playerId.value(),
+                            "✦ Bendición de Vitalidad: +" + shrine.magnitude() + " Salud Máxima y curación total"));
+                }
+                case MIGHT -> {
+                    stats.setBaseAttackDamage(stats.baseAttackDamage() + shrine.magnitude());
+                    survival.restoreStamina(45);
+                    eventBus.publish(new WorldInteractionNoticeEvent(
+                            playerId.value(),
+                            "✦ Bendición de Poder: +" + shrine.magnitude() + " Daño Base y +45 Vigor"));
+                }
+                case PURITY -> {
+                    int prev = survival.corruption();
+                    int purged = survival.purgeCorruption(shrine.magnitude());
+                    if (purged > 0) {
+                        eventBus.publish(new CorruptionChangedEvent(playerId, prev, survival.corruption()));
+                    }
+                    health.heal(35);
+                    survival.restoreStamina(40);
+                    eventBus.publish(new WorldInteractionNoticeEvent(
+                            playerId.value(),
+                            "✦ Altar Purificador: -" + purged + " Corrupción, +35 Salud y +40 Vigor"));
+                }
+            }
+        });
+
+        world.getComponent(targetId, CollectibleGlyphComponent.class).ifPresent(glyph -> {
+            if (glyph.collected()) {
+                return;
+            }
+            glyph.markCollected();
+            collectedGlyphs++;
+            SurvivalStatsComponent survival = world.requireComponent(playerId, SurvivalStatsComponent.class);
+            survival.restoreStamina(glyph.staminaBonus());
+            if (glyph.xpReward() > 0) {
+                grantPlayerXp(glyph.xpReward());
+            }
+            eventBus.publish(new WorldInteractionNoticeEvent(
+                    playerId.value(),
+                    "❖ Glifo Rúnico recogido (" + collectedGlyphs + "/" + requiredGlyphs + ")  +" + glyph.xpReward() + " XP"));
+        });
+
+        world.getComponent(targetId, LevelPortalComponent.class).ifPresent(portal -> {
+            if (collectedGlyphs < portal.requiredGlyphs()) {
+                eventBus.publish(new WorldInteractionNoticeEvent(
+                        playerId.value(),
+                        "⚠ Sello cerrado: reúne " + portal.requiredGlyphs() + " Glifos Rúnicos ("
+                                + collectedGlyphs + "/" + portal.requiredGlyphs() + ")"));
+                return;
+            }
+            if (portal.requiresBossDefeat() && isCampaignBossAlive()) {
+                eventBus.publish(new WorldInteractionNoticeEvent(
+                        playerId.value(),
+                        "⚠ Sello real activo: derrota antes al Arconte Malakor"));
+                return;
+            }
+            if (portal.finalVictoryAltar()) {
+                if (herebosHallActive) {
+                    completeRunViaHerebosExit();
+                } else if (!pendingHerebosEncounter) {
+                    pendingHerebosEncounter = true;
+                }
+            } else {
+                pendingTargetLevel = portal.targetLevel();
+            }
+        });
+    }
+
+    private void completeRunViaHerebosExit() {
+        if (campaignCompleted) {
+            return;
+        }
+        campaignCompleted = true;
+        world.getComponent(playerId, NavigationComponent.class).ifPresent(NavigationComponent::stop);
+        eventBus.publish(new LevelTransitionedEvent(
+                currentCampaignLevel,
+                currentCampaignLevel,
+                "Partida finalizada",
+                true));
+    }
+
+    private boolean isCampaignBossAlive() {
+        for (EntityId id : world.entitiesWith(IdentityComponent.class, HealthComponent.class)) {
+            IdentityComponent identity = world.requireComponent(id, IdentityComponent.class);
+            if (CampaignLevelFactory.BOSS_ARCHETYPE_ID.equals(identity.archetypeId())) {
+                if (world.requireComponent(id, HealthComponent.class).alive()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void performAttack(
@@ -767,10 +1664,22 @@ public final class GameSession {
                 .orElse(ResistanceProfile.none());
         ResistanceProfile effectiveDefenderRes = baseDefenderRes.withBonusArmor(bonusDefenderArmor);
 
-        // Stamina cost for player swings
+        // Stamina / vigor cost for player attacks (magical & heavy gear consume extra vigor)
         if (attackerId.equals(playerId)) {
-            world.getComponent(playerId, SurvivalStatsComponent.class)
-                    .ifPresent(s -> s.consumeStamina(6));
+            int equipStaminaCost = world.getComponent(playerId, EquipmentComponent.class)
+                    .map(EquipmentComponent::totalAttackStaminaCost)
+                    .orElse(0);
+            int swingVigorCost = classicDemoMode ? 6 : Math.max(4, equipStaminaCost);
+            SurvivalStatsComponent surv = world.requireComponent(playerId, SurvivalStatsComponent.class);
+            if (!classicDemoMode && playerClassId == CharacterClassId.MAGE && surv.stamina() < swingVigorCost) {
+                attackerStats.triggerCooldown();
+                eventBus.publish(new ItemUseRejectedEvent(
+                        playerId,
+                        "mage_ash_staff",
+                        "Sin vigor suficiente para canalizar ataque mágico (" + swingVigorCost + " requerido)"));
+                return;
+            }
+            surv.consumeStamina(swingVigorCost);
         }
 
         DamagePacket packet = new DamagePacket(
@@ -799,16 +1708,7 @@ public final class GameSession {
 
         if (resolution.lethal()) {
             attackerAction.clearTargets();
-            world.getComponent(defenderId, NavigationComponent.class).ifPresent(NavigationComponent::stop);
-            world.getComponent(defenderId, CombatActionComponent.class)
-                    .ifPresent(act -> {
-                        act.clearTargets();
-                        act.setPosture(CombatPosture.DEAD, 0.0);
-                    });
-            eventBus.publish(new EntityDiedEvent(defenderId, attackerId, defenderHealth.xpReward()));
-            if (attackerId.equals(playerId) && defenderHealth.xpReward() > 0) {
-                grantPlayerXp(defenderHealth.xpReward());
-            }
+            onEntityDefeated(defenderId, attackerId, defenderHealth.xpReward());
         }
     }
 
@@ -864,6 +1764,8 @@ public final class GameSession {
                     world.requireComponent(playerId, CombatActionComponent.class)
                             .setPosture(CombatPosture.DEAD, 0.0);
                     eventBus.publish(new EntityDiedEvent(playerId, playerId, 0));
+                    pendingLevelRestart = true;
+                    pendingTargetLevel = 0;
                 }
             }
         }
@@ -976,13 +1878,22 @@ public final class GameSession {
 
     private WorldSnapshot buildSnapshot() {
         List<EntityView> entityViews = new ArrayList<>();
+        int livingEnemies = 0;
         for (EntityId id : world.entitiesWith(IdentityComponent.class, TransformComponent.class)) {
             IdentityComponent identity = world.requireComponent(id, IdentityComponent.class);
             TransformComponent tx = world.requireComponent(id, TransformComponent.class);
 
-            // Hide loot containers once emptied so visual world reflects looted state cleanly
+            // Hide loot containers, shrines, and glyphs once consumed so visual world updates cleanly
             Optional<LootContainerComponent> lootOpt = world.getComponent(id, LootContainerComponent.class);
             if (lootOpt.isPresent() && lootOpt.get().opened() && lootOpt.get().isEmpty()) {
+                continue;
+            }
+            Optional<InteractiveShrineComponent> shrineOpt = world.getComponent(id, InteractiveShrineComponent.class);
+            if (shrineOpt.isPresent() && shrineOpt.get().consumed()) {
+                continue;
+            }
+            Optional<CollectibleGlyphComponent> glyphOpt = world.getComponent(id, CollectibleGlyphComponent.class);
+            if (glyphOpt.isPresent() && glyphOpt.get().collected()) {
                 continue;
             }
 
@@ -990,6 +1901,9 @@ public final class GameSession {
             int hp = healthOpt.map(HealthComponent::hp).orElse(1);
             int maxHp = healthOpt.map(HealthComponent::maxHp).orElse(1);
             boolean alive = healthOpt.map(HealthComponent::alive).orElse(true);
+            if (identity.role() == LogicalRole.ENEMY && alive) {
+                livingEnemies++;
+            }
 
             ActionState actionState = world.getComponent(id, CombatActionComponent.class)
                     .map(act -> mapPosture(act.posture(), alive))
@@ -1027,9 +1941,22 @@ public final class GameSession {
                         stack.item().id(),
                         stack.item().displayName(),
                         stack.quantity(),
-                        stack.item().isUsable()
+                        canPlayerUseOrEquip(stack.item())
                 ));
             }
+        }
+
+        EquipmentComponent playerEq = world.requireComponent(playerId, EquipmentComponent.class);
+        List<EquippedItemView> equippedViews = new ArrayList<>();
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            playerEq.equippedIn(slot).ifPresent(item -> equippedViews.add(new EquippedItemView(
+                    slotLabelEs(slot),
+                    item.id(),
+                    item.displayName(),
+                    item.effect().bonusAttack(),
+                    item.effect().bonusArmor(),
+                    item.effect().staminaCost()
+            )));
         }
 
         ActiveDialogueView activeDialogueView = null;
@@ -1065,7 +1992,23 @@ public final class GameSession {
                 playerSurvival.level(),
                 playerSurvival.xp(),
                 invViews,
-                activeDialogueView
+                activeDialogueView,
+                playerClassLabel(),
+                equippedViews,
+                currentCampaignLevel,
+                totalCampaignLevels,
+                currentLevelTitle,
+                collectedGlyphs,
+                requiredGlyphs,
+                livingEnemies,
+                campaignCompleted,
+                herebosBossController.isPlayerBuried(),
+                herebosBossController.playerBuriedSecondsRemaining(),
+                herebosBossController.activeBossName(),
+                herebosBossController.bossHp(),
+                herebosBossController.bossMaxHp(),
+                herebosBossController.bossPhase(),
+                herebosBossController.activeAbilityBannerEs()
         );
 
         return new WorldSnapshot(
@@ -1112,5 +2055,126 @@ public final class GameSession {
             case INTERACTING -> ActionState.INTERACTING;
             case DEAD -> ActionState.DEAD;
         };
+    }
+
+    private static String slotLabelEs(EquipmentSlot slot) {
+        return switch (slot) {
+            case MAIN_HAND -> "Arma";
+            case OFF_HAND -> "Mano izq.";
+            case BODY_ARMOR -> "Armadura";
+            case RELIC_TALISMAN -> "Reliquia";
+        };
+    }
+
+    private LevelCheckpoint captureLevelCheckpoint() {
+        HealthComponent health = world.requireComponent(playerId, HealthComponent.class);
+        CombatStatsComponent stats = world.requireComponent(playerId, CombatStatsComponent.class);
+        SurvivalStatsComponent survival = world.requireComponent(playerId, SurvivalStatsComponent.class);
+        InventoryComponent inv = world.requireComponent(playerId, InventoryComponent.class);
+        EquipmentComponent eq = world.requireComponent(playerId, EquipmentComponent.class);
+        ActiveDialogueComponent dlg = world.requireComponent(playerId, ActiveDialogueComponent.class);
+
+        List<String> equippedIds = new ArrayList<>();
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            eq.equippedIn(slot).ifPresent(item -> equippedIds.add(item.id()));
+        }
+
+        List<SavedStack> invStacks = new ArrayList<>();
+        for (Optional<ItemStack> stackOpt : inv.allSlots()) {
+            stackOpt.ifPresent(s -> invStacks.add(new SavedStack(s.item().id(), s.quantity())));
+        }
+
+        return new LevelCheckpoint(
+                health.maxHp(),
+                stats.baseAttackDamage(),
+                stats.damageType(),
+                stats.attackRange(),
+                stats.attackCooldownSeconds(),
+                stats.critChance(),
+                stats.critMultiplier(),
+                stats.armorPenetration(),
+                stats.resistances(),
+                inv.capacitySlots(),
+                inv.maxCarryWeight(),
+                survival.maxStamina(),
+                survival.maxCorruption(),
+                survival.level(),
+                survival.xp(),
+                List.copyOf(equippedIds),
+                List.copyOf(invStacks),
+                Set.copyOf(dlg.flags())
+        );
+    }
+
+    private CarriedPlayerState restoreFromCheckpoint(LevelCheckpoint cp) {
+        HealthComponent health = new HealthComponent(cp.maxHp(), cp.maxHp(), 0);
+        CombatStatsComponent combatStats = new CombatStatsComponent(
+                cp.baseAttackDamage(),
+                cp.damageType(),
+                cp.attackRange(),
+                cp.attackCooldownSeconds(),
+                cp.critChance(),
+                cp.critMultiplier(),
+                cp.armorPenetration(),
+                cp.resistances()
+        );
+        SurvivalStatsComponent survival = new SurvivalStatsComponent(cp.maxStamina(), cp.maxCorruption(), cp.level());
+        survival.restoreSavedState(cp.maxStamina(), 0, cp.level(), cp.xp());
+
+        InventoryComponent inv = new InventoryComponent(cp.capacitySlots(), cp.maxCarryWeight());
+        for (SavedStack s : cp.inventoryStacks()) {
+            catalog.items().find(s.itemId()).ifPresent(item -> inv.addItem(item, s.quantity()));
+        }
+
+        EquipmentComponent eq = new EquipmentComponent();
+        for (String itemId : cp.equippedItemIds()) {
+            catalog.items().find(itemId).ifPresent(item -> {
+                if (item.equipSlot().isPresent()) {
+                    eq.equip(item);
+                }
+            });
+        }
+
+        ActiveDialogueComponent dlg = new ActiveDialogueComponent();
+        for (String flag : cp.dialogueFlags()) {
+            dlg.addFlag(flag);
+        }
+
+        return new CarriedPlayerState(health, combatStats, survival, inv, eq, dlg);
+    }
+
+    private static void applyRestoredStateToPlayer(
+            EntityWorld targetWorld, EntityId targetPlayerId, CarriedPlayerState restored) {
+        targetWorld.addComponent(targetPlayerId, restored.health());
+        targetWorld.addComponent(targetPlayerId, restored.combatStats());
+        targetWorld.addComponent(targetPlayerId, restored.survival());
+        targetWorld.addComponent(targetPlayerId, restored.inventory());
+        targetWorld.addComponent(targetPlayerId, restored.equipment());
+        targetWorld.addComponent(targetPlayerId, restored.dialogue());
+    }
+
+    private record SavedStack(String itemId, int quantity) {
+    }
+
+    private record LevelCheckpoint(
+            int maxHp,
+            int baseAttackDamage,
+            DamageType damageType,
+            double attackRange,
+            double attackCooldownSeconds,
+            double critChance,
+            double critMultiplier,
+            int armorPenetration,
+            ResistanceProfile resistances,
+            int capacitySlots,
+            double maxCarryWeight,
+            int maxStamina,
+            int maxCorruption,
+            int level,
+            int xp,
+            List<String> equippedItemIds,
+            List<SavedStack> inventoryStacks,
+            Set<String> dialogueFlags
+    ) {
     }
 }

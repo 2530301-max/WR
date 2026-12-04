@@ -146,4 +146,25 @@ class InputTranslatorTest {
                 100.0, 100.0, new Camera2D(800, 600), dialogueSnap);
         assertTrue(suppressedClick.isEmpty());
     }
+
+    @Test
+    void contextInteractOrAttackTargetsClosestNearbyEntity() {
+        EntityView player = new EntityView(
+                1L, "player_paladin", "Paladín", EntityKind.PLAYER,
+                5.0, 5.0, 0.0, FacingDirection.SE, ActionState.IDLE, 100, 100, true);
+        EntityView farEnemy = new EntityView(
+                10L, "wasteland_ghoul", "Necrófago", EntityKind.ENEMY,
+                8.0, 5.0, 0.0, FacingDirection.W, ActionState.IDLE, 30, 30, true);
+        EntityView closeNpc = new EntityView(
+                20L, "npc_chronicler", "Cronista Vael", EntityKind.NPC,
+                6.0, 5.2, 0.0, FacingDirection.W, ActionState.IDLE, 100, 100, true);
+        PlayerHudView hud = new PlayerHudView(
+                1L, 100, 100, 80, 100, 0, 100, 1, 0, List.of(), null);
+        WorldSnapshot snapshot = new WorldSnapshot(1L, 10, 10, List.of(), List.of(player, farEnemy, closeNpc), hud);
+
+        InteractWithEntityCommand interact = assertInstanceOf(
+                InteractWithEntityCommand.class,
+                translator.translateContextInteractOrAttack(snapshot).orElseThrow());
+        assertEquals(20L, interact.targetEntityId());
+    }
 }

@@ -105,6 +105,53 @@ public final class InputTranslator {
     }
 
     /**
+     * Translates a keyboard/gamepad contextual {@code INTERACT_CONFIRM} press into an interaction
+     * with the closest alive {@code NPC}, {@code LOOT}, or {@code ENEMY} within range of the player.
+     */
+    public Optional<GameCommand> translateContextInteractOrAttack(WorldSnapshot snapshot) {
+        if (snapshot == null || snapshot.entities() == null) {
+            return Optional.empty();
+        }
+        if (snapshot.playerHud() != null && snapshot.playerHud().activeDialogue() != null) {
+            return translateNumberShortcut(0, snapshot);
+        }
+
+        EntityView player = null;
+        for (EntityView entity : snapshot.entities()) {
+            if (entity.kind() == EntityKind.PLAYER) {
+                player = entity;
+                break;
+            }
+        }
+        if (player == null) {
+            return Optional.empty();
+        }
+
+        EntityView closest = null;
+        double closestDist = 4.5;
+        for (EntityView entity : snapshot.entities()) {
+            if (!entity.alive() || entity.kind() == EntityKind.PLAYER || entity.kind() == EntityKind.PROP) {
+                continue;
+            }
+            double dist = Math.hypot(entity.worldX() - player.worldX(), entity.worldY() - player.worldY());
+            if (dist <= closestDist) {
+                closestDist = dist;
+                closest = entity;
+            }
+        }
+        if (closest == null) {
+            return Optional.empty();
+        }
+        if (closest.kind() == EntityKind.ENEMY) {
+            return Optional.of(new AttackTargetCommand(closest.id()));
+        }
+        if (closest.kind() == EntityKind.NPC || closest.kind() == EntityKind.LOOT) {
+            return Optional.of(new InteractWithEntityCommand(closest.id()));
+        }
+        return Optional.empty();
+    }
+
+    /**
      * Translates number hotkeys (1..9, passed as zero-based index 0..8):
      * selects an available dialogue option when dialogue is open, otherwise uses the quick-belt item slot.
      */

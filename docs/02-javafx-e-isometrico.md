@@ -57,7 +57,7 @@ flowchart LR
 | `com.whatremain.javafx` | `WhatRemainFxApplication`, `FixedStepGameLoop` | Sí (`Application`, `AnimationTimer`) | Arranque de ventana, composición del `StackPane` híbrido y bucle principal con acumulador de tiempo fijo. |
 | `com.whatremain.javafx.iso` | `IsometricProjection`, `Camera2D`, `FixedStepClock`, `RenderQueueSorter`, `RenderableItem`, `RenderSubLayer`, `WallCutawayEvaluator`, `ScreenPoint`, `WorldPoint`, `TileBounds`, `TileCoord` | **No** (100 % puro Java) | Proyección dimétrica 2:1 directa/inversa, reloj de paso fijo, *picking* con elevación, *frustum culling*, Algoritmo del Pintor topológico y cálculo de recorte de muros. |
 | `com.whatremain.javafx.input` | `InputTranslator`, `JavaFxInputController` | `InputTranslator`: **No**<br>`JavaFxInputController`: Sí | Traducción pura de clics/teclas a `GameCommand` (`InputTranslator`) y enlace de oyentes de `Scene`/`Canvas` (`JavaFxInputController`). |
-| `com.whatremain.javafx.asset` | `VisualAssetManager`, `VisualAssetCatalog`, `SpriteFrame` | Sí (`Image`, `WritableImage`, `PixelWriter`) | Catálogo de texturas/atlas direccionales, generación procedural de respaldo para Fase 1 y mapeo de efectos sonoros desde `GameEvent`. |
+| `com.whatremain.javafx.asset` | `VisualAssetManager`, `VisualAssetCatalog`, `AssetPathResolver`, `SpriteSheetLayout`, `ResolvedAssetSource`, `SpriteFrame` | `AssetPathResolver`, `SpriteSheetLayout`: **No**<br>`VisualAssetCatalog`: Sí (`Image`, `WritableImage`) | Resolución de PNGs externos (`./assets/`), recursos de classpath (`/assets/`), hojas de sprites 8-direcciones, recarga en caliente (`F5`) y respaldo procedural. |
 | `com.whatremain.javafx.render` | `IsometricCanvasRenderer`, `TerrainChunkCache`, `FloatingCombatText` | Sí (`Canvas`, `GraphicsContext`) | Pipeline de renderizado inmediato de las capas 0 a 4 sobre `Canvas`. |
 | `com.whatremain.javafx.ui` | `HudAndDialogueOverlay` | Sí (`BorderPane`, `HBox`, `VBox`, `Label`, `Button`, `ProgressBar`) | Capa 5 retenida: HUD de salud/vigor/corrupción, cinturón rápido de inventario y cuadro modal de diálogo ramificado estilo *Fallout*. |
 
@@ -208,9 +208,12 @@ public interface VisualAssetManager {
             ActionState actionState,
             long animationTick);
     Image resolveItemIcon(String itemId);
+    void reloadAssets();
     void onGameEvent(GameEvent event);
 }
 ```
+
+> **Guía práctica completa de assets**: Consulta [`04-guia-de-assets-y-modificacion.md`](./04-guia-de-assets-y-modificacion.md) para el catálogo exhaustivo de IDs del juego, dimensiones exactas de PNGs y *sprite sheets*, recarga en caliente con `F5` y recetas paso a paso para modificar o añadir terrenos, entidades, ítems y diálogos.
 
 #### Estrategia de Atlas, Fallback Procedural y Audio Reactivo
 1. **Atlas de Sprites Direccionales (8 direcciones × Estados de acción)**:

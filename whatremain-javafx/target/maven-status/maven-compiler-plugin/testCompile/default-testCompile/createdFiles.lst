@@ -1,5 +1,10 @@
 com\whatremain\javafx\iso\IsometricProjectionTest.class
 com\whatremain\javafx\iso\FixedStepClockTest.class
+com\whatremain\javafx\input\binding\ControlBindingsProfileAndStoreTest.class
+com\whatremain\javafx\asset\AssetPipelineTest.class
+com\whatremain\javafx\iso\RenderQueueSorterTest.class
+com\whatremain\javafx\ui\cutscene\HerebosCutsceneModelTest.class
+com\whatremain\javafx\ui\screens\CharacterSelectionModelTest.class
 com\whatremain\javafx\iso\JavaFxRuntimeContractIntegrationTest.class
 com\whatremain\javafx\input\InputTranslatorTest.class
-com\whatremain\javafx\iso\RenderQueueSorterTest.class
+com\whatremain\javafx\ui\cutscene\IntroCutsceneModelTest.class

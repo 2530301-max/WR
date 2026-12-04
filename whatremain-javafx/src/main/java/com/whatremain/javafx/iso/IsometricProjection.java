@@ -128,8 +128,16 @@ public final class IsometricProjection {
             return Optional.empty();
         }
 
+        WorldPoint groundApprox = screenToWorld(screenX, screenY, 0.0, camera);
+        int approxCol = (int) Math.floor(groundApprox.worldX());
+        int approxRow = (int) Math.floor(groundApprox.worldY());
+
         TileView bestMatch = null;
         for (TileView tile : tiles) {
+            // Fast spatial reject before projection math (covers raised skirts up to elevation 8)
+            if (Math.abs(tile.col() - approxCol) > 6 || Math.abs(tile.row() - approxRow) > 6) {
+                continue;
+            }
             if (hitsTileSurfaceOrSkirt(screenX, screenY, tile, camera)) {
                 if (bestMatch == null || isTileInFront(tile, bestMatch)) {
                     bestMatch = tile;

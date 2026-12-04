@@ -3,11 +3,13 @@ com\whatremain\inventory\item\ItemDefinition.class
 com\whatremain\inventory\survival\SurvivalStatsComponent.class
 com\whatremain\inventory\component\LootContainerComponent.class
 com\whatremain\inventory\item\ItemCategory.class
+com\whatremain\inventory\event\ItemUseRejectedEvent.class
 com\whatremain\inventory\event\ItemUsedEvent.class
 module-info.class
 com\whatremain\inventory\item\EquipmentSlot.class
 com\whatremain\inventory\event\ItemAcquiredEvent.class
 com\whatremain\inventory\component\InventoryComponent.class
+com\whatremain\inventory\item\ItemStyle.class
 com\whatremain\inventory\event\LevelUpEvent.class
 com\whatremain\inventory\component\EquipmentComponent.class
 com\whatremain\inventory\item\ItemEffect.class

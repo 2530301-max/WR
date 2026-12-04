@@ -4,11 +4,13 @@ C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\event\CorruptionChangedEvent.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\event\ItemAcquiredEvent.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\event\ItemUsedEvent.java
+C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\event\ItemUseRejectedEvent.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\event\LevelUpEvent.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\item\EquipmentSlot.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\item\ItemCategory.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\item\ItemDefinition.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\item\ItemEffect.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\item\ItemStack.java
+C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\item\ItemStyle.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\com\whatremain\inventory\survival\SurvivalStatsComponent.java
 C:\Opens\what-remain\whatremain-inventory\src\main\java\module-info.java

@@ -25,5 +25,17 @@ public interface VisualAssetManager {
 
     Image resolveItemIcon(String itemId);
 
+    Image resolveClassPortrait(String archetypeId);
+
+    /**
+     * Purges all loaded PNGs, sprite sheets, and procedural fallback caches so subsequent frames
+     * reload modified files from {@code ./assets/} immediately at runtime (bound to {@code F5}).
+     */
+    void reloadAssets();
+
+    default void clearCaches() {
+        reloadAssets();
+    }
+
     void onGameEvent(GameEvent event);
 }

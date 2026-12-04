@@ -27,7 +27,7 @@ public final class AStarPathfinder implements Pathfinder {
     private final int maxExpandedNodes;
 
     public AStarPathfinder() {
-        this(4096);
+        this(8192);
     }
 
     public AStarPathfinder(int maxExpandedNodes) {

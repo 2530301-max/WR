@@ -121,4 +121,12 @@ public final class SurvivalStatsComponent implements Component {
         }
         return gainedLevels;
     }
+
+    public void restoreSavedState(int savedStamina, int savedCorruption, int savedLevel, int savedXp) {
+        this.stamina = Math.max(0, Math.min(savedStamina, maxStamina));
+        this.corruption = Math.max(0, Math.min(savedCorruption, maxCorruption));
+        this.level = Math.max(1, savedLevel);
+        this.xp = Math.max(0, savedXp);
+        this.corruptionFractionAccumulator = 0.0;
+    }
 }
